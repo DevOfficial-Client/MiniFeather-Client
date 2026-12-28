@@ -60,6 +60,7 @@
     "src/Chat/ClientCommands.js",
     "src/Render/Zoom.js",
     "src/Render/FpsBoost.js",
+    "src/Render/FpsTurbo.js",
     "src/Render/SmartCulling.js",
     "src/Render/CameraOverhaul.js",
     "src/HUD/DynamicCrosshair.js",
@@ -126,7 +127,8 @@
     "src/Studio/MF_Gizmo.js",
     "src/Studio/MF_Animation.js",
     "src/Studio/MF_Timeline.js",
-    "src/Studio/MF_Studio.js"
+    "src/Studio/MF_Studio.js",
+    "src/UI/MF_PvTitle.js"
   ],
   "isoStart": [],
   "isoEnd": []

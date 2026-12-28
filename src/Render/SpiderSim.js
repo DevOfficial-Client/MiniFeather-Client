@@ -3401,6 +3401,7 @@
 
   const api = {
     send(msg) {
+      if (MF_EXP_TIER.locked()) return Promise.resolve({ ok: false, error: 'exp-locked (requiere rango tester)' });
       return Promise.resolve(handleMessage(msg))
         .then((r) => (r !== undefined ? r : { ok: true }))
         .catch((e) => ({ ok: false, error: e.message }));
@@ -3486,10 +3487,37 @@
 
   window.MF_SPIDER_SIM = api;
 
-  start();
+  // gate EXP: solo tiers mftester+ (100-9183). El panel ya no lista este
+  // módulo fuera de la experimental; esto bloquea API y auto-arranque aunque
+  // lleguen configs de caché.
+  const MF_EXP_TIER = (() => {
+    let ok = null;
+    const KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', (e) => {
+      let data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      let level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      const next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && sim.running) { stop(); try { api.clear(); } catch (_) {} }
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: () => ok === false };
+  })();
+
+  if (MF_EXP_TIER.locked()) {
+    try { console.info('[spidersim] bloqueado: módulo juguete (EXP, requiere rango tester)'); } catch (_) {}
+  } else {
+    start();
+  }
 
   try {
-    if ((localStorage.getItem('mf_spider_auto') || 'off') === 'on') {
+    if (!MF_EXP_TIER.locked() && (localStorage.getItem('mf_spider_auto') || 'off') === 'on') {
       sim.initialWatcher = setInterval(() => {
         if (sim.spiders.length) { clearInterval(sim.initialWatcher); return; }
         refreshGame();

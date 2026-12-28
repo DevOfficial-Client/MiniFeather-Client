@@ -34,11 +34,14 @@
 
     const state = {
         enabled: localStorage.getItem('mf_waterstyle') === 'true',
-        alpha: readNum('mf_waterstyle_alpha', 0.12),
+        alpha: readNum('mf_waterstyle_alpha', 0.72),
         tintMix: readNum('mf_waterstyle_tintmix', 0.85),
         acrylic: readNum('mf_waterstyle_acrylic', 0.55),
         still: readNum('mf_waterstyle_still', 0.0),
-        waveScale: readNum('mf_waterstyle_wavescale', 2.0),
+        waveScale: readNum('mf_waterstyle_wavescale', 1.25),
+        // reloj del agua: <1 = mar calmado (el juego mete time a velocidad de
+        // hervidor; 0.5 lo deja en marea suave)
+        timeScale: readNum('mf_waterstyle_timescale', 0.5),
         game: null,
         scanTimer: 0,
         tickTimer: 0,
@@ -88,6 +91,7 @@
         uniform float uMfStill;
         uniform vec3 uMfPlayerPos;
         uniform float uMfPlayerRipple;
+        uniform float uMfTimeScale;
         // hash/ruido value sin senos (determinista en coords de mundo grandes,
         // C1 por el smoothstep → normales por diferencia finita limpias)
         float mfHash(vec2 p) {
@@ -142,12 +146,12 @@
     // advectado (per-píxel = resolución total, cero aliasing de malla, cero
     // trenes reconocibles). Al estar ANTES de NdotV/fresnel/refracción/SSR,
     // titilan el brillo del sol, la transparencia y los reflejos
-    const FRAG_CHOP = `// mf chop: turbulencia fina por-pixel (ruido advectado)
+            const FRAG_CHOP = `// mf chop: turbulencia fina por-pixel (ruido advectado)
         float mfStillF = 1.0 - uMfStill;
         vec2 mfCq = vWorldPosition.xz * 1.9;
-        mfCq += vec2(mfFNoise(mfCq * 0.29 + time * mfStillF * 0.03)) * 0.8;
-        float mfC = mfFNoise(mfCq - vec2(0.9, 0.6) * time * mfStillF * 0.55) * 0.7
-                  + mfFNoise(mfCq * 2.3 - vec2(0.9, 0.6) * time * mfStillF * 0.80 + 4.7) * 0.3;
+        mfCq += vec2(mfFNoise(mfCq * 0.29 + time * mfStillF * 0.03 * uMfTimeScale)) * 0.8;
+        float mfC = mfFNoise(mfCq - vec2(0.9, 0.6) * time * mfStillF * 0.55 * uMfTimeScale) * 0.7
+                  + mfFNoise(mfCq * 2.3 - vec2(0.9, 0.6) * time * mfStillF * 0.80 * uMfTimeScale + 4.7) * 0.3;
         // estancada: el chop también amaina (35% residual = textura de vidrio quieto)
         vec3 normal = normalize(vWorldNormal + vec3(mfC, 0.0, mfC * 0.8) * uMfChop * (0.35 + 0.65 * mfStillF));`;
 
@@ -212,6 +216,7 @@
             uMfStill: { value: state.still },
             uMfWaveScale: { value: state.waveScale },
             uMfChop: { value: 0.35 * state.waveScale },
+            uMfTimeScale: { value: state.timeScale },
             uMfPlayerPos: { value: [0, 0, 0] },
             uMfPlayerRipple: { value: 0 }
         };
@@ -226,6 +231,7 @@
             shader.uniforms.uMfStill = liveUniforms.uMfStill;
             shader.uniforms.uMfWaveScale = liveUniforms.uMfWaveScale;
             shader.uniforms.uMfChop = liveUniforms.uMfChop;
+            shader.uniforms.uMfTimeScale = liveUniforms.uMfTimeScale;
             shader.uniforms.uMfPlayerPos = liveUniforms.uMfPlayerPos;
             shader.uniforms.uMfPlayerRipple = liveUniforms.uMfPlayerRipple;
 
@@ -253,6 +259,7 @@
                     'uniform vec3 uMfWaterTint;\n' +
                     'uniform float uMfAcrylic;\n' +
                     'uniform float uMfStill;\n' +
+                    'uniform float uMfTimeScale;\n' +
                     shader.fragmentShader;
             }
             if (shader.uniforms.waterShadersEnabled) {
@@ -303,7 +310,7 @@
                     // (time*0.12 directo) para seguir vivo cuando el resto
                     // está congelado; la forma se aplana a 15% (estanque)
                     vs = vs.replace('return w * amp;',
-                        'return w * amp * 0.25 + mfTurbulence(p, t) * uMfWaveScale * (1.0 - uMfStill * 0.85) + mfPlayerRipple(p, time * 0.12, kind);');
+                        'return w * amp * 0.25 + mfTurbulence(p, t * uMfTimeScale) * uMfWaveScale * (1.0 - uMfStill * 0.85) + mfPlayerRipple(p, time * 0.12 * uMfTimeScale, kind);');
                 }
                 shader.vertexShader = vs;
             }
@@ -325,7 +332,7 @@
             const frOrig = 'float frame = mod(floor(time / vAnimation.y), vAnimation.x);';
             if (shader.fragmentShader.includes(frOrig)) {
                 shader.fragmentShader = shader.fragmentShader.replace(frOrig,
-                    'float frame = mod(floor(time * (1.0 - uMfStill) / vAnimation.y), vAnimation.x);');
+                    'float frame = mod(floor(time * (1.0 - uMfStill) * uMfTimeScale / vAnimation.y), vAnimation.x);');
             }
 
             const stamp = 'float mfWaterStyle = 1.0;\n' + FRAG_TAIL;
@@ -749,6 +756,7 @@
             entry.liveUniforms.uMfStill.value = state.still;
             entry.liveUniforms.uMfWaveScale.value = state.waveScale;
             entry.liveUniforms.uMfChop.value = 0.35 * state.waveScale;
+        entry.liveUniforms.uMfTimeScale.value = state.timeScale;
         }
     }
 
@@ -775,7 +783,7 @@
             // la cortina sigue el reloj y el sol del material del fluido
             if (entry.curtainU) {
                 const ud = entry.mat?.userData;
-                if (ud?.time) entry.curtainU.uMfCauTime.value = ud.time.value * 0.12 * (1.0 - state.still);
+                if (ud?.time) entry.curtainU.uMfCauTime.value = ud.time.value * 0.12 * state.timeScale * (1.0 - state.still);
                 if (ud?.uSunLight) entry.curtainU.uMfSun.value = ud.uSunLight.value;
                 entry.curtainU.uMfCaustics.value = state.caustics;
             }
