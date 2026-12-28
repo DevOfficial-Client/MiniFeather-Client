@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PixelVortex — clon local de la UI de inicio</title>
+<style>
+  /* fuente auténtica del juego (copiada de classic/assets) */
+  @font-face {
+    font-family: 'Minecraft';
+    src: url('assets/Minecraft-Regular.otf') format('opentype');
+    font-display: swap;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    background: #0b0712;
+    font-family: 'Minecraft', monospace;
+    color: #fff;
+    user-select: none;
+  }
+  #sky { position: fixed; inset: 0; z-index: 0; }
+
+  .screen { position: fixed; inset: 0; z-index: 1; display: none; }
+  .screen.active { display: block; }
+
+  /* ===== componentes tipo Chakra del juego ===== */
+  .btn {
+    display: inline-flex; align-items: center; gap: 0.5em;
+    background: rgba(8, 6, 12, 0.82);
+    border: 1px solid rgba(255,255,255,.28);
+    color: #fff; font-family: inherit;
+    font-size: 1em; cursor: pointer;
+    padding: 0 0.6em;
+    transition: border-color .12s, background .12s;
+  }
+  .btn:hover { border-color: #fff; background: rgba(30, 24, 40, 0.9); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn .ico { width: 1.1em; height: 1.1em; display: inline-flex; align-items: center; justify-content: center; }
+  .btn .ico svg { width: 100%; height: 100%; fill: currentColor; }
+
+  /* ===== TITLE SCREEN ===== */
+  #logo {
+    position: fixed; top: 0.6em; left: 0.9em; z-index: 3;
+    font-size: 2.1em; letter-spacing: .04em; font-weight: bold;
+    text-shadow: 2px 2px 0 #000, 4px 6px 0 rgba(0,0,0,.45);
+    display: flex; align-items: center; gap: .25em;
+  }
+  #logo .feather { color: #b6a0ff; font-size: .8em; }
+
+  #debug-stats {
+    position: fixed; top: 5.2em; left: 0.9em; z-index: 3;
+    font-family: 'Minecraft', monospace; font-size: 12px; line-height: 1.45;
+    color: #f8e36a; text-shadow: 1px 1px 0 #000; white-space: pre;
+  }
+
+  #title-nav {
+    position: fixed; left: 1em; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; gap: .55em; z-index: 3;
+  }
+  #title-nav .btn { width: 10em; height: 2.5em; font-size: 1.05em; justify-content: flex-start; padding-left: .8em; }
+
+  #play-btn {
+    position: fixed; left: 50%; bottom: 3.2em; transform: translateX(-50%);
+    width: 12em; height: 5em; z-index: 3;
+    background: rgba(5, 4, 8, 0.88);
+    border: 1px solid rgba(255,255,255,.4);
+    font-size: 1.9em; justify-content: center; letter-spacing: .05em;
+  }
+  #play-btn:hover { background: rgba(28, 20, 40, 0.92); }
+  #play-btn .arrow { animation: nudge 1.4s ease-in-out infinite; }
+  @keyframes nudge { 0%,100% { opacity: .95 } 50% { opacity: .45 } }
+
+  #signin {
+    position: fixed; top: 1em; right: 1em; z-index: 3;
+    width: 9em; height: 2.6em; justify-content: center; font-size: 1.15em;
+  }
+
+  #discord-badge {
+    position: fixed; left: 0.9em; bottom: 3em; z-index: 3;
+    background: #5865F2; color: #fff; border: 0;
+    border-radius: 10px; padding: .55em 1em;
+    font-family: Arial, sans-serif; font-weight: bold;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    cursor: pointer;
+  }
+  #discord-badge .big { font-size: 1.35em; letter-spacing: .03em; }
+  #discord-badge .join { font-size: .55em; letter-spacing: .12em; }
+
+  #title-footer {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 3;
+    font-size: 12px; color: #cfc6da; text-shadow: 1px 1px 0 #000;
+    padding: .45em .9em; background: rgba(6,4,10,.55);
+  }
+  #title-footer a { color: inherit; text-decoration: none; }
+  #title-footer a:hover { text-decoration: underline; }
+
+  /* ===== SCREENS internas (games/options/connect) ===== */
+  .page {
+    max-width: 60em; margin: 0 auto; height: 100%;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 3.2em 1.5em 1em; overflow-y: auto;
+    background: rgba(5, 3, 9, 0.55);
+  }
+  .page-head {
+    width: 100%; display: flex; gap: .6em; align-items: center;
+    margin-bottom: 1.2em; flex-wrap: wrap;
+  }
+  .page-head h1 { font-size: 1.55em; margin-right: auto; }
+  .page-head .btn { height: 2.4em; padding: 0 1em; }
+
+  .section-title {
+    width: 100%; display: flex; align-items: center; gap: .5em;
+    font-size: 1.15em; margin: 1em 0 .6em; color: #fff;
+    text-shadow: 1px 1px 0 #000;
+  }
+  .section-title .ico svg { width: 1em; height: 1em; fill: #fff; }
+
+  /* tarjetas de juego: réplica de ServerListItem
+     (height 4em, borde 3px negro → blanco + scale 1.1 al hover) */
+  .game-grid {
+    width: 100%; display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5em;
+  }
+  .game-card {
+    position: relative; height: 4em; width: 100%;
+    background-size: cover; background-position: center; background-repeat: no-repeat;
+    border: 3px solid #000; cursor: pointer;
+    display: flex; align-items: center;
+    font-size: 1.05em; transition: scale .6s, border-color .12s;
+  }
+  .game-card:hover { border-color: #fff; scale: 1.06; z-index: 2; }
+  .game-card .name {
+    background: rgba(0,0,0,.55); padding: .18em .55em;
+    text-shadow: 1px 1px 0 #000; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; max-width: 80%;
+  }
+  .game-card .players {
+    position: absolute; right: .45em; top: 50%; transform: translateY(-50%);
+    background: rgba(0,0,0,.55); padding: .1em .45em; font-size: .8em;
+  }
+
+  /* búsqueda de juegos */
+  #search-row { width: 100%; display: flex; gap: .5em; margin-bottom: .8em; }
+  #game-search {
+    flex: 1; height: 2.5em; background: rgba(10,8,14,.85);
+    border: 1px solid rgba(255,255,255,.35); color: #fff;
+    font-family: inherit; font-size: 1em; padding: 0 .8em; outline: none;
+  }
+  #game-search:focus { border-color: #fff; }
+
+  /* opciones: réplica de OptionsWrapper (grid 50/50 de ToggleButtons) */
+  .opt-grid {
+    width: 100%; display: grid; grid-template-columns: 50% 50%;
+    gap: .5em; justify-items: center;
+  }
+  .opt-grid .btn { width: 100%; height: 2.6em; justify-content: center; font-size: .98em; }
+
+  /* direct connect */
+  .connect-box { width: 100%; max-width: 30em; display: flex; flex-direction: column; gap: .9em; margin-top: 1em; }
+  .connect-box input {
+    height: 2.7em; background: rgba(10,8,14,.85); border: 1px solid rgba(255,255,255,.35);
+    color: #fff; font-family: inherit; font-size: 1em; padding: 0 .8em; outline: none;
+  }
+  .connect-box .btn { height: 2.7em; justify-content: center; }
+
+  /* connecting */
+  #connecting-msg { margin-top: 40vh; font-size: 1.5em; text-shadow: 1px 1px 0 #000; text-align: center; }
+
+  @media (max-width: 760px) {
+    .game-grid { grid-template-columns: 1fr; }
+    .opt-grid { grid-template-columns: 1fr; }
+    #title-nav .btn { width: 8.6em; }
+  }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+
+<!-- ==================== TITLE SCREEN ==================== -->
+<div class="screen active" id="screen-title">
+  <div id="logo">MINIBLOX <span class="feather">❦</span></div>
+  <div id="debug-stats"></div>
+
+  <div id="title-nav">
+    <button class="btn" data-nav="options"><span class="ico">⚙</span>Settings</button>
+    <button class="btn" disabled><span class="ico">👥</span>Friends</button>
+    <button class="btn" disabled><span class="ico">🎉</span>Party</button>
+    <button class="btn" disabled><span class="ico">🛒</span>Shop</button>
+    <button class="btn" data-nav="rankings"><span class="ico">📊</span>Rankings</button>
+    <button class="btn" disabled><span class="ico">📞</span>Contact</button>
+  </div>
+
+  <button id="play-btn" class="btn" data-nav="games">
+    <span class="arrow">»</span>&nbsp;Play&nbsp;<span class="arrow">«</span>
+  </button>
+
+  <button id="signin" class="btn">Sign In</button>
+
+  <div id="discord-badge">
+    <span class="join">JOIN OUR</span>
+    <span class="big">DISCORD</span>
+  </div>
+
+  <div id="title-footer">
+    Miniblox v3.41.38 | <a href="#">Privacy</a> | <a href="#">Terms</a> | <a href="#">Partner Sites</a> | <a href="#">Cookies</a> | <a href="#">Game Rules</a> | <a href="#">How to Play</a>
+  </div>
+</div>
+
+<!-- ==================== BÚSQUEDA DE JUEGOS ==================== -->
+<div class="screen" id="screen-games">
+  <div class="page">
+    <div class="page-head">
+      <button class="btn" data-nav="title">Back</button>
+      <h1>Play</h1>
+      <button class="btn" data-nav="connect">Direct Connect</button>
+    </div>
+
+    <div id="search-row">
+      <input id="game-search" type="text" placeholder="Search games...">
+    </div>
+
+    <div class="section-title"><span class="ico">🎮</span>Minigames</div>
+    <div class="game-grid" id="grid-minigames"></div>
+
+    <div class="section-title"><span class="ico">🌍</span>Sandbox</div>
+    <div class="game-grid" id="grid-sandbox"></div>
+  </div>
+</div>
+
+<!-- ==================== OPTIONS (réplica de OptionsVideo) ==================== -->
+<div class="screen" id="screen-options">
+  <div class="page">
+    <div class="page-head">
+      <button class="btn" data-nav="title">Done</button>
+      <h1>Graphics Settings</h1>
+    </div>
+    <div class="opt-grid" id="options-grid"></div>
+    <div style="width:100%;display:flex;gap:.5em;margin-top:.9em;">
+      <button class="btn" style="flex:1;height:2.6em;justify-content:center;" id="opt-reset">Reset to default</button>
+      <button class="btn" style="flex:1;height:2.6em;justify-content:center;">Shader Packs</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== DIRECT CONNECT ==================== -->
+<div class="screen" id="screen-connect">
+  <div class="page">
+    <div class="page-head">
+      <button class="btn" data-nav="games">Back</button>
+      <h1>Direct Connect</h1>
+    </div>
+    <div class="connect-box">
+      <input id="connect-url" type="text" placeholder="Direct Connect URL">
+      <button class="btn" id="connect-go">Connect</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== RANKINGS (placeholder fiel) ==================== -->
+<div class="screen" id="screen-rankings">
+  <div class="page">
+    <div class="page-head">
+      <button class="btn" data-nav="title">Back</button>
+      <h1>Leaderboards</h1>
+    </div>
+    <div id="rankings-tabs" class="opt-grid"></div>
+  </div>
+</div>
+
+<!-- ==================== CONNECTING ==================== -->
+<div class="screen" id="screen-connecting">
+  <div id="connecting-msg">Connecting... (Attempt 1)</div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

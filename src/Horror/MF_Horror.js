@@ -692,7 +692,9 @@
   // --- loop principal ---------------------------------------------------------
 
   function loop(now) {
-    state.rafId = requestAnimationFrame(loop);
+    if (!state.expLocked) state.rafId = requestAnimationFrame(loop);
+    else state.rafId = 0;
+    if (!state.enabled) return; // apagado: ni getGame ni AudioContext fantasma
     if (now - state.lastTick < 90) return; // el director piensa a 11hz, no a 60
     state.lastTick = now;
     try {
@@ -702,12 +704,40 @@
   }
   requestAnimationFrame(loop);
 
+  // gate EXP: solo tiers mftester+ (100-9183). El panel ya esconde este módulo
+  // fuera de la pestaña experimental; esto es la segunda cerradura contra
+  // configs viejas en caché.
+  var MF_EXP_TIER = (function () {
+    var ok = null;
+    var KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', function (e) {
+      var data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      var level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      var next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && state.enabled) applyConfig({ enabled: false });
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: function () { return ok === false; } };
+  })();
+
   // --- config -----------------------------------------------------------------
 
   function applyConfig(detail) {
     var c = typeof detail === 'string' ? JSON.parse(detail) : (detail || {});
     if (typeof c.enabled === 'boolean') {
+      if (c.enabled && MF_EXP_TIER.locked()) {
+        try { console.info(TAG + 'bloqueado: módulo juguete (EXP, requiere rango tester)'); } catch (_) {}
+        return;
+      }
       if (c.enabled && !state.enabled) {
+        if (!state.rafId) state.rafId = requestAnimationFrame(loop);
         state.sessionStart = performance.now();
         state.tension = 0;
         scheduleNext(true); // debut temprano; después, cadencia normal

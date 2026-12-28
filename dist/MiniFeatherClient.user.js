@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MiniFeather Client (Mobile)
 // @namespace    devofficial-client
-// @version      4.19.0.20261228180539
+// @version      4.19.0.20261228183418
 // @updateURL    https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @downloadURL  https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @description  minifeather client for miniblox -- userscript for ios (userscripts app + safari), firefox android and desktop
@@ -14,12 +14,12 @@
 // ==/UserScript==
 /* minifeather client bundle (no extension)
  * version : 4.19.0
- * commit  : 5ad2efca565cfea371973a3aaf1732f0eddb1c53
- * builtAt : 2026-12-28T18:33:57.056Z
+ * commit  : b547f5db8d4355ac35fa27afa35a591709c90a21
+ * builtAt : 2026-12-28T18:35:19.131Z
  */
 (function () {
   "use strict";
-window.__MF_BUILD__={"version":"4.19.0","commit":"5ad2efca565cfea371973a3aaf1732f0eddb1c53","builtAt":"2026-12-28T18:33:57.056Z","pinned":true};
+window.__MF_BUILD__={"version":"4.19.0","commit":"b547f5db8d4355ac35fa27afa35a591709c90a21","builtAt":"2026-12-28T18:35:19.131Z","pinned":true};
 
 /* ==== mf module: src/Core/CompatShim.js ==== */
 // minifeather compatshim. pretends to be chrome.* so the client feels at home outside an extension.
@@ -31464,6 +31464,7 @@ requestAnimationFrame(loop);
 
   const api = {
     send(msg) {
+      if (MF_EXP_TIER.locked()) return Promise.resolve({ ok: false, error: 'exp-locked (requiere rango tester)' });
       return Promise.resolve(handleMessage(msg))
         .then((r) => (r !== undefined ? r : { ok: true }))
         .catch((e) => ({ ok: false, error: e.message }));
@@ -31549,10 +31550,37 @@ requestAnimationFrame(loop);
 
   window.MF_SPIDER_SIM = api;
 
-  start();
+  // gate EXP: solo tiers mftester+ (100-9183). El panel ya no lista este
+  // módulo fuera de la experimental; esto bloquea API y auto-arranque aunque
+  // lleguen configs de caché.
+  const MF_EXP_TIER = (() => {
+    let ok = null;
+    const KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', (e) => {
+      let data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      let level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      const next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && sim.running) { stop(); try { api.clear(); } catch (_) {} }
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: () => ok === false };
+  })();
+
+  if (MF_EXP_TIER.locked()) {
+    try { console.info('[spidersim] bloqueado: módulo juguete (EXP, requiere rango tester)'); } catch (_) {}
+  } else {
+    start();
+  }
 
   try {
-    if ((localStorage.getItem('mf_spider_auto') || 'off') === 'on') {
+    if (!MF_EXP_TIER.locked() && (localStorage.getItem('mf_spider_auto') || 'off') === 'on') {
       sim.initialWatcher = setInterval(() => {
         if (sim.spiders.length) { clearInterval(sim.initialWatcher); return; }
         refreshGame();
@@ -51044,6 +51072,534 @@ if(__MF_BROCHA_SAB_MISSING__)try{delete globalThis.SharedArrayBuffer}catch(_){}
 })();
 
 //# sourceURL=MF:src/Render/FpsBoost.js
+
+/* ==== mf module: src/Render/FpsTurbo.js ==== */
+(() => {
+  'use strict';
+
+  const W = globalThis;
+  const EVENT_NAME = 'minifeather:fpsturbo-config';
+  try { W.__MF_FPSTURBO_SCOPE__?.destroy?.(); } catch (_) {}
+
+  // Prototipo de fps booster real (diciembre 2026, bundle miniblox.io):
+  // el juego ya apaga passes/LOD/partículas por opciones y su resolución
+  // dinámica existe, pero es lenta (ventanas de 8s para bajar, 30s para
+  // subir, exige 15s de partida con foco). Este módulo añade lo que falta:
+  //
+  //  - res:  resolución adaptativa rápida. La celda `resolution` del store
+  //          gráfico (slider 10-200) se aplica en caliente vía uP()/pub-sub,
+  //          así que escribirla con histéresis corta sostiene un fps objetivo
+  //          sin pisa-ajetes permanentes (se restaura al apagar).
+  //  - lod:  los jugadores lejanos usan rig skinned + armadura completa;
+  //          el LOD de caja nativo solo activa con entities='Fast' a >30
+  //          bloques. Envolvemos el método del mesh que CALCULA fastLOD
+  //          (se encuentra por el literal 'fastLOD' en Function.toString,
+  //          no por nombre minificado) para forzarlo antes.
+  //  - tile: renderTileEntities itera TODOS los tile entities cada frame y
+  //          los cofres dobles devuelven renderDistanceSq()=Infinity, o sea
+  //          visibles y animadas a cualquier distancia. Les ponemos el mismo
+  //          tope que al resto (32 bloques).
+  //
+  // El profiler A/B mide fps antes y después de activar y lo reporta por
+  // consola + HUD opcional. Sin renderer alcanzable (MasterRenderer es una
+  // clase estática de módulo, no cuelga del objeto game): todas las palancas
+  // operan vía el store de opciones y objetos de game.gameScene.
+
+  const TICK_MS = 500;
+  const RES_MIN = 50;
+  const STEP_DOWN = 10;
+  const STEP_UP = 5;
+  const DOWN_MARGIN = 5;   // fps < target - 5 => bajar
+  const UP_MARGIN = 15;    // fps > target + 15 durante 3 muestras => subir
+  const UP_STREAK = 3;
+  const DOWN_COOLDOWN = 1500;
+  const UP_COOLDOWN = 1000;
+  const LOD_FAR_SQ = 20 * 20;   // >20 bloques: caja
+  const LOD_NEAR_SQ = 16 * 16;  // <16 bloques: devolver el control al juego
+  const TILE_CAP_SQ = 32 * 32;
+  const BASELINE_SAMPLES = 3;   // ~1.5s midiendo antes de activar palancas
+  const SWEEP_EVERY = 5;        // barridos de lod/tile cada 5 ticks (2.5s)
+
+  const STORE_KEYS = [
+    'resolution', 'renderDistance', 'particles', 'shadows',
+    'lighting', 'bloom', 'godRays', 'clouds'
+  ];
+
+  const state = {
+    enabled: false,
+    target: 60,
+    hud: true,
+    interval: TICK_MS,
+    phase: 'off', // off | baseline | active
+    game: null,
+    store: null,
+    storeRetryAt: -1000,
+    resOriginal: null,
+    resMax: null,
+    fpsEma: 0,
+    goodStreak: 0,
+    cooldownUntil: 0,
+    tickCount: 0,
+    timer: 0,
+    baseline: null,
+    levers: { res: false, lod: false, tile: 0 },
+    lodPatch: null,        // { proto, key, original }
+    lodTriedAt: -3000,
+    tilePatched: new Map(), // model -> true (con prune contra el mapa del juego)
+    hudEl: null,
+    destroyed: false
+  };
+
+  let rafCount = 0;
+  let counting = false;
+
+  function clampTarget(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 60;
+    return Math.max(30, Math.min(240, Math.round(n)));
+  }
+
+  function findGame(force = false) {
+    if (!force && state.game?.player && state.game?.world) return state.game;
+    for (const candidate of [W.miniblox, W.__MINIBLOX_GAME__, state.game]) {
+      if (candidate?.player && candidate?.world) {
+        W.__MINIBLOX_GAME__ = candidate;
+        state.game = candidate;
+        return candidate;
+      }
+    }
+    try {
+      const react = document.querySelector('#react');
+      if (!react) return null;
+      for (const value of Object.values(react)) {
+        const game = value?.updateQueue?.baseState?.element?.props?.game;
+        if (game?.player && game?.world) {
+          W.__MINIBLOX_GAME__ = game;
+          state.game = game;
+          return game;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // mismo criterio que FpsBoost: objeto con muchas celdas de opciones (.value)
+  function findStore() {
+    const game = state.game;
+    const roots = [game, game?.gameScene, game?.info];
+    const seen = new WeakSet();
+    const queue = [];
+    for (const root of roots) {
+      if (root) queue.push({ o: root, d: 0 });
+    }
+    let visited = 0;
+    while (queue.length && visited++ < 4000) {
+      const { o, d } = queue.shift();
+      if (!o || (typeof o !== 'object' && typeof o !== 'function') || seen.has(o)) continue;
+      seen.add(o);
+      try {
+        let score = 0;
+        for (const k of STORE_KEYS) {
+          const v = o[k];
+          if (v && typeof v === 'object' && 'value' in v) score++;
+        }
+        if (score >= 6 && o.resolution && typeof o.resolution.value === 'number') return o;
+      } catch (_) {}
+      if (d >= 5) continue;
+      let keys = [];
+      try { keys = Object.keys(o).slice(0, 80); } catch (_) {}
+      for (const k of keys) {
+        if (/^(parent|children|geometry|material|matrix|matrixWorld|texture|map|domElement|position|quaternion)$/i.test(k)) continue;
+        let v;
+        try { v = o[k]; } catch (_) { continue; }
+        if (v && (typeof v === 'object' || typeof v === 'function')) queue.push({ o: v, d: d + 1 });
+      }
+    }
+    return null;
+  }
+
+  function ensureStore() {
+    const now = performance.now();
+    if (state.store) return state.store;
+    if (now - state.storeRetryAt < 800) return null;
+    state.storeRetryAt = now;
+    state.game = findGame();
+    state.store = findStore();
+    return state.store;
+  }
+
+  // ---- palanca: lod de jugadores lejanos ----
+
+  function findLodMethod() {
+    const game = state.game;
+    if (!game?.world?.playersIterator) return null;
+    try {
+      for (const player of game.world.playersIterator()) {
+        let proto = Object.getPrototypeOf(player?.mesh);
+        for (let depth = 0; proto && depth < 4; depth++) {
+          let best = null;
+          for (const key of Object.getOwnPropertyNames(proto)) {
+            if (key === 'constructor') continue;
+            let fn;
+            try { fn = proto[key]; } catch (_) { continue; }
+            if (typeof fn !== 'function') continue;
+            let src = '';
+            try { src = Function.prototype.toString.call(fn); } catch (_) { continue; }
+            if (!src.includes('fastLOD')) continue;
+            // preferimos el método que ASIGNA fastLOD (el calculador), no
+            // cualquiera que solo lo lea; regex y no literal porque puede
+            // haber espacios alrededor del '='
+            if (/\bfastLOD\s*=[^=]/.test(src)) return { proto, key };
+            if (!best) best = { proto, key };
+          }
+          if (best) return best;
+          proto = Object.getPrototypeOf(proto);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function makeLodWrapper(original) {
+    return function () {
+      const result = original.call(this);
+      try {
+        const game = state.game;
+        const entity = this.entity;
+        if (!game?.player?.pos || !entity?.pos || entity.id === game.player?.id) return result;
+        const dx = entity.pos.x - game.player.pos.x;
+        const dy = entity.pos.y - game.player.pos.y;
+        const dz = entity.pos.z - game.player.pos.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq > LOD_FAR_SQ) {
+          this.__mfTurboLod = true;
+          this.fastLOD = true;
+          return true;
+        }
+        if (this.__mfTurboLod && dSq < LOD_NEAR_SQ) {
+          this.__mfTurboLod = false;
+          this.fastLOD = false;
+        }
+      } catch (_) {}
+      return result;
+    };
+  }
+
+  function ensureLodPatch() {
+    if (state.lodPatch || performance.now() - state.lodTriedAt < 2500) return;
+    state.lodTriedAt = performance.now();
+    state.game = findGame();
+    const found = findLodMethod();
+    if (!found) return;
+    try {
+      const original = found.proto[found.key];
+      const wrapper = makeLodWrapper(original);
+      Object.defineProperty(found.proto, found.key, {
+        value: wrapper, writable: true, configurable: true
+      });
+      state.lodPatch = { proto: found.proto, key: found.key, original };
+      state.levers.lod = true;
+    } catch (_) {}
+  }
+
+  function unpatchLod() {
+    const patch = state.lodPatch;
+    if (!patch) return;
+    state.lodPatch = null;
+    try {
+      Object.defineProperty(patch.proto, patch.key, {
+        value: patch.original, writable: true, configurable: true
+      });
+    } catch (_) {}
+    state.levers.lod = false;
+  }
+
+  // ---- palanca: tope de tile entities ----
+
+  function sweepTileEntities() {
+    const models = state.game?.gameScene?.tileEntityRenderer?.tileEntityModels;
+    if (!models || typeof models.forEach !== 'function') return;
+
+    // prune: modelos que ya no están en el mapa del juego pierden su parche
+    const seen = new Set();
+    models.forEach(model => { if (model) seen.add(model); });
+    for (const model of [...state.tilePatched.keys()]) {
+      if (!seen.has(model)) {
+        try { delete model.renderDistanceSq; } catch (_) {}
+        state.tilePatched.delete(model);
+      }
+    }
+
+    models.forEach(model => {
+      if (!model || state.tilePatched.has(model)) return;
+      if (typeof model.renderDistanceSq !== 'function') return;
+      let current;
+      try { current = model.renderDistanceSq(); } catch (_) { return; }
+      if (current !== Infinity) return;
+      // solo parcheamos si el método viene del prototype: el revert es un
+      // delete de la own property y el método original vuelve a brillar
+      const proto = Object.getPrototypeOf(model);
+      if (!proto || proto.renderDistanceSq !== model.renderDistanceSq) return;
+      try {
+        Object.defineProperty(model, 'renderDistanceSq', {
+          value: () => TILE_CAP_SQ, writable: true, configurable: true
+        });
+        state.tilePatched.set(model, true);
+        state.levers.tile = state.tilePatched.size;
+      } catch (_) {}
+    });
+  }
+
+  function restoreTileEntities() {
+    for (const model of [...state.tilePatched.keys()]) {
+      try { delete model.renderDistanceSq; } catch (_) {}
+    }
+    state.tilePatched.clear();
+    state.levers.tile = 0;
+  }
+
+  // ---- profiler + hud ----
+
+  function countingLoop() {
+    if (!counting) return;
+    rafCount++;
+    W.requestAnimationFrame(countingLoop);
+  }
+
+  function startCounting() {
+    if (counting) return;
+    counting = true;
+    rafCount = 0;
+    W.requestAnimationFrame(countingLoop);
+  }
+
+  function stopCounting() {
+    counting = false;
+    rafCount = 0;
+  }
+
+  function ensureHud() {
+    if (state.hudEl || !state.hud || !W.document?.body) return;
+    const el = document.createElement('div');
+    el.id = 'mf-fpsturbo-hud';
+    el.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:2147483000;pointer-events:none;' +
+      'font:700 11px/1.4 ui-monospace,Consolas,monospace;color:#9fe870;background:rgba(6,8,12,.62);' +
+      'border:1px solid rgba(159,232,112,.25);border-radius:6px;padding:5px 9px;white-space:pre;';
+    document.body.appendChild(el);
+    state.hudEl = el;
+  }
+
+  function removeHud() {
+    state.hudEl?.remove?.();
+    state.hudEl = null;
+  }
+
+  function updateHud() {
+    if (!state.enabled || !state.hud) return;
+    ensureHud();
+    if (!state.hudEl) return;
+    const fps = Math.round(state.fpsEma || 0);
+    const base = state.baseline != null ? Math.round(state.baseline) : null;
+    const parts = [`⚡ ${base != null ? base + '→' : ''}${fps} fps`];
+    if (state.resScale != null) parts.push(`res ${Math.round(state.resScale)}%`);
+    if (state.levers.lod) parts.push('LOD');
+    if (state.levers.tile) parts.push(`TE×${state.levers.tile}`);
+    state.hudEl.textContent = parts.join(' · ');
+  }
+
+  // ---- controlador adaptativo ----
+
+  function controllerTick() {
+    const now = performance.now();
+    const store = state.store;
+    const cell = store?.resolution;
+    if (!cell || typeof cell.value !== 'number') return;
+
+    const fps = state.fpsEma;
+    if (fps <= 0) return;
+    const current = cell.value;
+
+    if (fps < state.target - DOWN_MARGIN) {
+      state.goodStreak = 0;
+      if (now < state.cooldownUntil || current <= RES_MIN) return;
+      const next = Math.max(RES_MIN, Math.round(current) - STEP_DOWN);
+      try { cell.value = next; } catch (_) { return; }
+      state.resScale = next;
+      state.cooldownUntil = now + DOWN_COOLDOWN;
+      return;
+    }
+
+    if (fps > state.target + UP_MARGIN) {
+      state.goodStreak++;
+      const max = state.resMax != null ? state.resMax : current;
+      if (state.goodStreak >= UP_STREAK && now >= state.cooldownUntil && current < max) {
+        const next = Math.min(max, Math.round(current) + STEP_UP);
+        try { cell.value = next; } catch (_) {}
+        state.resScale = next;
+        state.goodStreak = 0;
+        state.cooldownUntil = now + UP_COOLDOWN;
+      }
+      return;
+    }
+
+    state.goodStreak = 0;
+  }
+
+  function tick() {
+    if (!state.enabled || state.destroyed) return;
+    state.tickCount++;
+
+    const game = state.game = findGame();
+    const inGame = !!game && (typeof game.inGame === 'function' ? game.inGame() : !!game.player);
+
+    if (document.visibilityState !== 'visible' || !inGame) {
+      state.goodStreak = 0;
+      updateHud();
+      return;
+    }
+
+    const fps = rafCount * (1000 / state.interval);
+    rafCount = 0;
+    state.fpsEma = state.fpsEma ? state.fpsEma * 0.6 + fps * 0.4 : fps;
+
+    if (state.phase === 'baseline') {
+      if (state.tickCount >= BASELINE_SAMPLES) {
+        state.baseline = state.fpsEma;
+        const store = ensureStore();
+        if (store?.resolution && typeof store.resolution.value === 'number') {
+          state.resOriginal = store.resolution.value;
+          state.resMax = state.resOriginal;
+          state.resScale = store.resolution.value;
+          state.levers.res = true;
+        }
+        ensureLodPatch();
+        sweepTileEntities();
+        state.phase = 'active';
+        try { console.info(`[fps-turbo] baseline ${Math.round(state.baseline)} fps; palancas activas`); } catch (_) {}
+      }
+      updateHud();
+      return;
+    }
+
+    ensureStore();
+    ensureLodPatch();
+    if (state.tickCount % SWEEP_EVERY === 0) sweepTileEntities();
+    controllerTick();
+    updateHud();
+  }
+
+  function startTimer() {
+    if (state.timer || state.destroyed) return;
+    state.timer = setInterval(tick, state.interval);
+  }
+
+  function stopTimer() {
+    if (!state.timer) return;
+    clearInterval(state.timer);
+    state.timer = 0;
+  }
+
+  function restoreAll() {
+    const cell = state.store?.resolution;
+    if (cell && state.resOriginal != null) {
+      try { cell.value = state.resOriginal; } catch (_) {}
+    }
+    unpatchLod();
+    restoreTileEntities();
+    state.resOriginal = null;
+    state.resMax = null;
+    state.resScale = null;
+    state.baseline = null;
+    state.fpsEma = 0;
+    state.levers = { res: false, lod: false, tile: 0 };
+  }
+
+  function setEnabled(value) {
+    const next = !!value;
+    if (state.enabled === next) return;
+    state.enabled = next;
+
+    if (next) {
+      state.phase = 'baseline';
+      state.tickCount = 0;
+      state.goodStreak = 0;
+      state.cooldownUntil = 0;
+      state.game = findGame(true);
+      state.store = null;
+      startCounting();
+      startTimer();
+    } else {
+      stopTimer();
+      stopCounting();
+      restoreAll();
+      removeHud();
+      state.phase = 'off';
+    }
+  }
+
+  function onConfig(event) {
+    let detail = event?.detail;
+    if (typeof detail === 'string') {
+      try { detail = JSON.parse(detail); } catch (_) { detail = {}; }
+    }
+    if (detail && 'target' in detail) state.target = clampTarget(detail.target);
+    if (detail && 'hud' in detail) state.hud = detail.hud !== false;
+    if (detail && 'interval' in detail) {
+      const n = Number(detail.interval);
+      if (Number.isFinite(n) && n >= 100 && n <= 2000 && n !== state.interval) {
+        state.interval = n;
+        if (state.timer) { stopTimer(); startTimer(); }
+      }
+    }
+    setEnabled(!!detail?.enabled);
+  }
+
+  document.addEventListener(EVENT_NAME, onConfig);
+
+  W.MF_FpsTurbo = Object.freeze({
+    setEnabled,
+    report() {
+      const fps = Math.round(state.fpsEma || 0);
+      const base = state.baseline != null ? Math.round(state.baseline) : null;
+      const delta = base != null && base > 0 && fps > 0 ? Math.round((fps - base) / base * 100) : null;
+      return {
+        enabled: state.enabled,
+        phase: state.phase,
+        baseline: base,
+        fps,
+        deltaPct: delta,
+        resolutionScale: state.resScale != null ? Math.round(state.resScale) : null,
+        resolutionMax: state.resMax != null ? Math.round(state.resMax) : null,
+        target: state.target,
+        levers: { ...state.levers },
+        storeFound: !!state.store
+      };
+    },
+    get enabled() { return state.enabled; },
+    get phase() { return state.phase; },
+    get fps() { return state.fpsEma; },
+    get baseline() { return state.baseline; },
+    get resolutionScale() { return state.resScale; },
+    get levers() { return { ...state.levers }; }
+  });
+
+  W.__MF_FPSTURBO_SCOPE__ = {
+    destroy() {
+      state.destroyed = true;
+      document.removeEventListener(EVENT_NAME, onConfig);
+      stopTimer();
+      stopCounting();
+      if (state.enabled) {
+        state.enabled = false;
+        restoreAll();
+        removeHud();
+        state.phase = 'off';
+      }
+    }
+  };
+})();
+
+//# sourceURL=MF:src/Render/FpsTurbo.js
 
 /* ==== mf module: src/Render/SmartCulling.js ==== */
 (() => {
@@ -84449,7 +85005,9 @@ document.addEventListener(SIGNAL_RESPONSE_EVENT, onSignalResponse);
   // --- loop principal ---------------------------------------------------------
 
   function loop(now) {
-    state.rafId = requestAnimationFrame(loop);
+    if (!state.expLocked) state.rafId = requestAnimationFrame(loop);
+    else state.rafId = 0;
+    if (!state.enabled) return; // apagado: ni getGame ni AudioContext fantasma
     if (now - state.lastTick < 90) return; // el director piensa a 11hz, no a 60
     state.lastTick = now;
     try {
@@ -84459,12 +85017,40 @@ document.addEventListener(SIGNAL_RESPONSE_EVENT, onSignalResponse);
   }
   requestAnimationFrame(loop);
 
+  // gate EXP: solo tiers mftester+ (100-9183). El panel ya esconde este módulo
+  // fuera de la pestaña experimental; esto es la segunda cerradura contra
+  // configs viejas en caché.
+  var MF_EXP_TIER = (function () {
+    var ok = null;
+    var KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', function (e) {
+      var data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      var level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      var next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && state.enabled) applyConfig({ enabled: false });
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: function () { return ok === false; } };
+  })();
+
   // --- config -----------------------------------------------------------------
 
   function applyConfig(detail) {
     var c = typeof detail === 'string' ? JSON.parse(detail) : (detail || {});
     if (typeof c.enabled === 'boolean') {
+      if (c.enabled && MF_EXP_TIER.locked()) {
+        try { console.info(TAG + 'bloqueado: módulo juguete (EXP, requiere rango tester)'); } catch (_) {}
+        return;
+      }
       if (c.enabled && !state.enabled) {
+        if (!state.rafId) state.rafId = requestAnimationFrame(loop);
         state.sessionStart = performance.now();
         state.tension = 0;
         scheduleNext(true); // debut temprano; después, cadencia normal
@@ -90718,11 +91304,14 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
 
     const state = {
         enabled: localStorage.getItem('mf_waterstyle') === 'true',
-        alpha: readNum('mf_waterstyle_alpha', 0.12),
+        alpha: readNum('mf_waterstyle_alpha', 0.72),
         tintMix: readNum('mf_waterstyle_tintmix', 0.85),
         acrylic: readNum('mf_waterstyle_acrylic', 0.55),
         still: readNum('mf_waterstyle_still', 0.0),
-        waveScale: readNum('mf_waterstyle_wavescale', 2.0),
+        waveScale: readNum('mf_waterstyle_wavescale', 1.25),
+        // reloj del agua: <1 = mar calmado (el juego mete time a velocidad de
+        // hervidor; 0.5 lo deja en marea suave)
+        timeScale: readNum('mf_waterstyle_timescale', 0.5),
         game: null,
         scanTimer: 0,
         tickTimer: 0,
@@ -90772,6 +91361,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
         uniform float uMfStill;
         uniform vec3 uMfPlayerPos;
         uniform float uMfPlayerRipple;
+        uniform float uMfTimeScale;
         // hash/ruido value sin senos (determinista en coords de mundo grandes,
         // C1 por el smoothstep → normales por diferencia finita limpias)
         float mfHash(vec2 p) {
@@ -90826,12 +91416,12 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
     // advectado (per-píxel = resolución total, cero aliasing de malla, cero
     // trenes reconocibles). Al estar ANTES de NdotV/fresnel/refracción/SSR,
     // titilan el brillo del sol, la transparencia y los reflejos
-    const FRAG_CHOP = `// mf chop: turbulencia fina por-pixel (ruido advectado)
+            const FRAG_CHOP = `// mf chop: turbulencia fina por-pixel (ruido advectado)
         float mfStillF = 1.0 - uMfStill;
         vec2 mfCq = vWorldPosition.xz * 1.9;
-        mfCq += vec2(mfFNoise(mfCq * 0.29 + time * mfStillF * 0.03)) * 0.8;
-        float mfC = mfFNoise(mfCq - vec2(0.9, 0.6) * time * mfStillF * 0.55) * 0.7
-                  + mfFNoise(mfCq * 2.3 - vec2(0.9, 0.6) * time * mfStillF * 0.80 + 4.7) * 0.3;
+        mfCq += vec2(mfFNoise(mfCq * 0.29 + time * mfStillF * 0.03 * uMfTimeScale)) * 0.8;
+        float mfC = mfFNoise(mfCq - vec2(0.9, 0.6) * time * mfStillF * 0.55 * uMfTimeScale) * 0.7
+                  + mfFNoise(mfCq * 2.3 - vec2(0.9, 0.6) * time * mfStillF * 0.80 * uMfTimeScale + 4.7) * 0.3;
         // estancada: el chop también amaina (35% residual = textura de vidrio quieto)
         vec3 normal = normalize(vWorldNormal + vec3(mfC, 0.0, mfC * 0.8) * uMfChop * (0.35 + 0.65 * mfStillF));`;
 
@@ -90896,6 +91486,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
             uMfStill: { value: state.still },
             uMfWaveScale: { value: state.waveScale },
             uMfChop: { value: 0.35 * state.waveScale },
+            uMfTimeScale: { value: state.timeScale },
             uMfPlayerPos: { value: [0, 0, 0] },
             uMfPlayerRipple: { value: 0 }
         };
@@ -90910,6 +91501,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
             shader.uniforms.uMfStill = liveUniforms.uMfStill;
             shader.uniforms.uMfWaveScale = liveUniforms.uMfWaveScale;
             shader.uniforms.uMfChop = liveUniforms.uMfChop;
+            shader.uniforms.uMfTimeScale = liveUniforms.uMfTimeScale;
             shader.uniforms.uMfPlayerPos = liveUniforms.uMfPlayerPos;
             shader.uniforms.uMfPlayerRipple = liveUniforms.uMfPlayerRipple;
 
@@ -90937,6 +91529,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
                     'uniform vec3 uMfWaterTint;\n' +
                     'uniform float uMfAcrylic;\n' +
                     'uniform float uMfStill;\n' +
+                    'uniform float uMfTimeScale;\n' +
                     shader.fragmentShader;
             }
             if (shader.uniforms.waterShadersEnabled) {
@@ -90987,7 +91580,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
                     // (time*0.12 directo) para seguir vivo cuando el resto
                     // está congelado; la forma se aplana a 15% (estanque)
                     vs = vs.replace('return w * amp;',
-                        'return w * amp * 0.25 + mfTurbulence(p, t) * uMfWaveScale * (1.0 - uMfStill * 0.85) + mfPlayerRipple(p, time * 0.12, kind);');
+                        'return w * amp * 0.25 + mfTurbulence(p, t * uMfTimeScale) * uMfWaveScale * (1.0 - uMfStill * 0.85) + mfPlayerRipple(p, time * 0.12 * uMfTimeScale, kind);');
                 }
                 shader.vertexShader = vs;
             }
@@ -91009,7 +91602,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
             const frOrig = 'float frame = mod(floor(time / vAnimation.y), vAnimation.x);';
             if (shader.fragmentShader.includes(frOrig)) {
                 shader.fragmentShader = shader.fragmentShader.replace(frOrig,
-                    'float frame = mod(floor(time * (1.0 - uMfStill) / vAnimation.y), vAnimation.x);');
+                    'float frame = mod(floor(time * (1.0 - uMfStill) * uMfTimeScale / vAnimation.y), vAnimation.x);');
             }
 
             const stamp = 'float mfWaterStyle = 1.0;\n' + FRAG_TAIL;
@@ -91433,6 +92026,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
             entry.liveUniforms.uMfStill.value = state.still;
             entry.liveUniforms.uMfWaveScale.value = state.waveScale;
             entry.liveUniforms.uMfChop.value = 0.35 * state.waveScale;
+        entry.liveUniforms.uMfTimeScale.value = state.timeScale;
         }
     }
 
@@ -91459,7 +92053,7 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
             // la cortina sigue el reloj y el sol del material del fluido
             if (entry.curtainU) {
                 const ud = entry.mat?.userData;
-                if (ud?.time) entry.curtainU.uMfCauTime.value = ud.time.value * 0.12 * (1.0 - state.still);
+                if (ud?.time) entry.curtainU.uMfCauTime.value = ud.time.value * 0.12 * state.timeScale * (1.0 - state.still);
                 if (ud?.uSunLight) entry.curtainU.uMfSun.value = ud.uSunLight.value;
                 entry.curtainU.uMfCaustics.value = state.caustics;
             }
@@ -110788,6 +111382,1042 @@ log('cargado. /p2p host [codigo] | /p2p join <codigo> | /p2p off | /p2p status')
 
 //# sourceURL=MF:src/Studio/MF_Studio.js
 
+/* ==== mf module: src/UI/MF_PvTitle.js ==== */
+(() => {
+  'use strict';
+
+  // PV Title Screen: la GUI EXACTA de la pantalla de inicio de PixelVortex
+  // (title + buscador de juegos, réplica de pv-menu-clone) puesta ARRIBA del
+  // home de miniblox.io real. El home nativo queda debajo (tapado y sin
+  // eventos) y el buscador lanza partidas de verdad con el mecanismo queue
+  // del propio sitio. Sin dependencias nuevas, DOM puro, cero React.
+  const W = globalThis;
+  const EVENT_NAME = 'minifeather:pvtitle-config';
+  const OVERLAY_ID = 'mf-pvtitle-root';
+  const COVER_CLASS = 'mf-pvtitle-cover';
+  // por encima de TODO el panel de MiniFeather (999999) pero por debajo del
+  // backdrop de risk-warning (2147483646): ese aviso tiene que ganarle siempre
+  const OVERLAY_Z = 2147483000;
+  try { W.__MF_PVTITLE_SCOPE__?.destroy?.(); } catch (_) {}
+
+  /* ===== catálogo EXACTO del bundle (minigameServers + sandboxServers),
+     mismos ids/nombres/descripciones/jugadores que pv-menu-clone =====
+     join = cómo se lanza de verdad:
+     - queue: Game.queue(minigameId, config) → el sitio hace el POST
+       /launch/queue_minigame y conecta solo (mismo camino del quicklaunch
+       nativo, visto en el bundle: ie.queue != null ? u.queue(...) : ...)
+     - route: el modal de selección/creación de mundo (sandbox) vive en
+       estado de React y desde MAIN no se puede disparar sin ser intrusivos
+       → cae a la ruta nativa /quicklaunch y el usuario elige ahí.
+     color = fondo sólido solo cuando no hay getURL y las imágenes se saltan */
+  const MINIGAMES = [
+    { id: 'rhythmparkour', name: 'Rhythm Parkour', desc: 'Minecraft Rhythm Mechanics! Jump and duck to the beat of your own music.', img: 'parkour-jump-8FDmz7O6.png', players: 12, color: '#1c2b1e', join: { queue: 'rhythmparkour' } },
+    { id: 'kitpvp', name: 'KitPvP', desc: 'Fight to the death in a small arena with custom kits!', img: 'oitq-DYeAxXU4.png', players: 34, color: '#2b1c1c', join: { queue: 'kitpvp' } },
+    { id: 'skywars', name: 'Skywars', desc: 'Choose a kit, spawn on an island, and defeat other players in order to achieve victory!', img: 'skywars-CM87L76X.png', players: 57, color: '#1c2436', join: { queue: 'skywars' } },
+    { id: 'eggwars', name: 'Eggwars Solo', desc: "Protect your egg and destroy others' eggs to win!", img: 'eggwars-solo-YsjF81Ds.png', players: 41, color: '#2d2233', join: { queue: 'eggwars', config: { type: 'solo' } } },
+    { id: 'eggwars2', name: 'Eggwars Doubles', desc: "Protect your egg and destroy others' eggs to win!", img: 'eggwars-CEkoMBj_.png', players: 66, color: '#332622', join: { queue: 'eggwars', config: { type: 'doubles' } } },
+    { id: 'eggwars3', name: 'Eggwars Trios', desc: "Protect your egg and destroy others' eggs to win!", img: 'eggwars-trios-0Bi_a7FN.png', players: 23, color: '#22303a', join: { queue: 'eggwars', config: { type: 'trios' } } },
+    { id: 'eggwars4', name: 'Eggwars Quads', desc: "Protect your egg and destroy others' eggs to win!", img: 'eggwars-quads-Do_h3Yqo.jpg', players: 18, color: '#26332a', join: { queue: 'eggwars', config: { type: 'quads' } } },
+    { id: 'murder', name: 'Murder Mystery', desc: 'Survive for as long as possible and defeat the murderer!', img: 'murder-B3BhTEnd.png', players: 29, color: '#301a20', join: { queue: 'murder' } },
+    { id: 'blitzbuild', name: 'Blitz Build', desc: 'Try to copy the build as fast as you can!', img: 'blitzbuild-ytj2o13O.png', players: 8, color: '#30281a', join: { queue: 'blitzbuild' } },
+    { id: 'spleef', name: 'Spleef', desc: 'Survive as long as you can in an arena by breaking blocks under other players!', img: 'spleef-Btrmx6hm.jpg', players: 15, color: '#1a3028', join: { queue: 'spleef' } },
+    { id: 'blockhunt', name: 'Block Hunt', desc: 'Hide as a block or hunt down the hiders!', img: 'blockhunt-BcZrKNNW.png', players: 21, color: '#20281e', join: { queue: 'blockhunt' } },
+    { id: 'duels_bridge', name: 'Duels', desc: '1v1 bridge duel: reach the other side and break the bed!', img: 'duels-bridge-CmMyVbXG.jpg', players: 44, color: '#242a38', join: { queue: 'duels_bridge' } },
+    { id: 'oitq', name: 'OITQ', desc: 'One In The Quit: last one standing wins.', img: 'oitq-DYeAxXU4.png', players: 9, color: '#2e2330', join: { queue: 'oitq' } },
+    { id: 'pvp', name: 'PVP', desc: 'Classic free-for-all combat arena.', img: 'pvp-XyABrGhD.jpg', players: 37, color: '#33202a', join: { queue: 'pvp' } },
+    // parkour en el sitio es "select" (elige mapa): el propio ServerItem nativo
+    // acaba llamando queue(minigameId, config) con la config del mapa elegido;
+    // mandamos el primero (Parkour School) por el mismo camino
+    { id: 'parkour', name: 'Parkour', desc: 'Jump and run through parkour courses of increasing difficulty.', img: 'parkour-jump-8FDmz7O6.png', players: 52, color: '#2a2e1c', join: { queue: 'parkour', config: { map: 'school' } } }
+  ];
+  const SANDBOX = [
+    { id: 'survival', name: 'Survival', desc: 'Collect resources, build, and survive against monsters!', img: 'survival-n5gwjpya.png', players: 88, color: '#1e2a1c', join: { route: '/quicklaunch' } },
+    { id: 'creative', name: 'Creative', desc: 'Build anything you want with unlimited blocks!', img: 'creative-C_j3Di69.jpg', players: 61, color: '#2a2438', join: { route: '/quicklaunch' } },
+    { id: 'skyblock', name: 'SkyBlock v2', desc: 'Survive on a small island with limited resources!', img: 'skyblock2-YJbewB05.png', players: 73, color: '#1c2a34', join: { route: '/quicklaunch' } },
+    { id: 'oneblock', name: 'OneBlock', desc: 'Survive on a single block and build your own island!', img: 'oneblock-Dxzgzwo8.png', players: 47, color: '#26221c', join: { route: '/quicklaunch' } }
+  ];
+  const RANKINGS_TABS = ['KitPvP', 'Skywars', 'Eggwars', 'Duels', 'Parkour', 'Spleef'];
+
+  /* ===== assets: chrome.runtime.getURL con fallback remoto =====
+     si no hay getURL (build userscript/APK), cae a la URL pública del sitio
+     original con los MISMOS PNGs de nombres hasheados:
+     miniblox-Dj36hMhG.png (logo), join-discord-73c5Y2Jf.png (discord),
+     default-DKNlYibk.png (fondo) y las cards del catálogo */
+  const PV_ASSET_BASE = 'https://pixelvortex3241.netlify.app/assets/';
+  function pvAsset(file) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+        return chrome.runtime.getURL('assets/ui/pv/' + file);
+      }
+    } catch (_) {}
+    return PV_ASSET_BASE + file;
+  }
+  const FONT_URL = (() => {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+        return chrome.runtime.getURL('assets/ui/pv/Miniblox-Regular.otf');
+      }
+    } catch (_) {}
+    return PV_ASSET_BASE + 'Miniblox-Regular-Lz-C8nWS.otf';
+  })();
+
+  /* iconos SVG ORIGINALES de la sidebar de Pv (GenIcon extraídos del bundle:
+     react-icons FaCog/FaUsers/BiParty/FaShoppingCart/FaPhone + MdLeaderboard) */
+  const ICONS = {
+    cog: { viewBox: '0 0 512 512', paths: ['M487.4 315.7l-42.6-24.6c4.3-23.2 4.3-47 0-70.2l42.6-24.6c4.9-2.8 7.1-8.6 5.5-14-11.1-35.6-30-67.8-54.7-94.6-3.8-4.1-10-5.1-14.8-2.3L380.8 110c-17.9-15.4-38.5-27.3-60.8-35.1V25.8c0-5.6-3.9-10.5-9.4-11.7-36.7-8.2-74.3-7.8-109.2 0-5.5 1.2-9.4 6.1-9.4 11.7V75c-22.2 7.9-42.8 19.8-60.8 35.1L88.7 85.5c-4.9-2.8-11-1.9-14.8 2.3-24.7 26.7-43.6 58.9-54.7 94.6-1.7 5.4.6 11.2 5.5 14L67.3 221c-4.3 23.2-4.3 47 0 70.2l-42.6 24.6c-4.9 2.8-7.1 8.6-5.5 14 11.1 35.6 30 67.8 54.7 94.6 3.8 4.1 10 5.1 14.8 2.3l42.6-24.6c17.9 15.4 38.5 27.3 60.8 35.1v49.2c0 5.6 3.9 10.5 9.4 11.7 36.7 8.2 74.3 7.8 109.2 0 5.5-1.2 9.4-6.1 9.4-11.7v-49.2c22.2-7.9 42.8-19.8 60.8-35.1l42.6 24.6c4.9 2.8 11 1.9 14.8-2.3 24.7-26.7 43.6-58.9 54.7-94.6 1.5-5.5-.7-11.3-5.6-14.1zM256 336c-44.1 0-80-35.9-80-80s35.9-80 80-80 80 35.9 80 80-35.9 80-80 80z'] },
+    users: { viewBox: '0 0 640 512', paths: ['M96 224c35.3 0 64-28.7 64-64s-28.7-64-64-64-64 28.7-64 64 28.7 64 64 64zm448 0c35.3 0 64-28.7 64-64s-28.7-64-64-64-64 28.7-64 64 28.7 64 64 64zm32 32h-64c-17.6 0-33.5 7.1-45.1 18.6 40.3 22.1 68.9 62 75.1 109.4h66c17.7 0 32-14.3 32-32v-32c0-35.3-28.7-64-64-64zm-256 0c61.9 0 112-50.1 112-112S381.9 32 320 32 208 82.1 208 144s50.1 112 112 112zm76.8 32h-8.3c-20.8 10-43.9 16-68.5 16s-47.6-6-68.5-16h-8.3C179.6 288 128 339.6 128 403.2V432c0 26.5 21.5 48 48 48h288c26.5 0 48-21.5 48-48v-28.8c0-63.6-51.6-115.2-115.2-115.2zm-223.7-13.4C161.5 263.1 145.6 256 128 256H64c-35.3 0-64 28.7-64 64v32c0 17.7 14.3 32 32 32h65.9c6.3-47.4 34.9-87.3 75.2-109.4z'] },
+    party: { viewBox: '0 0 24 24', paths: ['M18 8.31c-.36-.41-.73-.82-1.12-1.21l-.29-.27.14-.12a3.15 3.15 0 0 0 .9-3.49A3.91 3.91 0 0 0 14 1v2a2 2 0 0 1 1.76 1c.17.4 0 .84-.47 1.31-.07.08-.15.13-.22.2-3-2.41-6.29-3.77-7.9-2.16a2.16 2.16 0 0 0-.41.59v.1l-.18.53-4.41 13.1A3.28 3.28 0 0 0 5.28 22a3.21 3.21 0 0 0 1-.17L20 17.28a1 1 0 0 0 .43-.31l.21-.18c1.43-1.44.51-4.21-1.41-6.9A6.63 6.63 0 0 1 23 9V7a8.44 8.44 0 0 0-5 1.31zM5.7 19.93a1.29 1.29 0 0 1-1.63-1.63l1.36-4.1a10.7 10.7 0 0 0 4.29 4.39zm7-2.33a8.87 8.87 0 0 1-6.3-6.29l1-3 .06.09c.11.22.25.45.39.68s.16.29.26.44.33.48.51.73.19.28.3.42.43.55.66.82l.29.35c.34.39.7.77 1.08 1.16s.68.64 1 1l.33.28.78.63.37.28c.28.2.55.4.83.58l.31.2c.36.22.72.43 1.07.61h.05zm6.51-2.23h-.06c-.69.38-3.56-.57-6.79-3.81-.34-.34-.66-.67-.95-1l-.29-.35-.53-.64-.29-.4c-.13-.19-.27-.37-.39-.55l-.26-.42-.29-.47c-.08-.14-.14-.27-.21-.4s-.15-.26-.21-.4a3.31 3.31 0 0 1-.14-.36c-.05-.13-.11-.26-.15-.38S8.6 6 8.57 5.88s-.05-.22-.07-.32a2.26 2.26 0 0 1 0-.26 1 1 0 0 1 0-.24l.11-.31c.36-.36 2.23 0 4.73 1.9A4.13 4.13 0 0 1 12 7v2a6.45 6.45 0 0 0 3-.94l.48.46c.42.42.81.85 1.18 1.28a5.32 5.32 0 0 0-.6 3.4l2-.39a3.57 3.57 0 0 1 0-1.12 11.3 11.3 0 0 1 .81 1.45c.56 1.32.52 2.06.34 2.23z'] },
+    cart: { viewBox: '0 0 576 512', paths: ['M528.12 301.319l47.273-208C578.806 78.301 567.391 64 551.99 64H159.208l-9.166-44.81C147.758 8.021 137.93 0 126.529 0H24C10.745 0 0 10.745 0 24v16c0 13.255 10.745 24 24 24h69.883l70.248 343.435C147.325 417.1 136 435.222 136 456c0 30.928 25.072 56 56 56s56-25.072 56-56c0-15.674-6.447-29.835-16.824-40h209.647C430.447 426.165 424 440.326 424 456c0 30.928 25.072 56 56 56s56-25.072 56-56c0-22.172-12.888-41.332-31.579-50.405l5.517-24.276c3.413-15.018-8.002-29.319-23.403-29.319H218.117l-6.545-32h293.145c11.206 0 20.92-7.754 23.403-18.681z'] },
+    leaderboard: { viewBox: '0 0 24 24', paths: ['M0 0h24v24H0z', 'M7.5 21H2V9h5.5v12zm7.25-18h-5.5v18h5.5V3zM22 11h-5.5v10H22V11z'], fills: ['none', 'currentColor'] },
+    phone: { viewBox: '0 0 512 512', paths: ['M493.4 24.6l-104-24c-11.3-2.6-22.9 3.3-27.5 13.9l-48 112c-4.2 9.8-1.4 21.3 6.9 28l60.6 49.6c-36 76.7-98.9 140.5-177.2 177.2l-49.6-60.6c-6.8-8.3-18.2-11.1-28-6.9l-112 48C3.9 366.5-2 378.1.6 389.4l24 104C27.1 504.2 36.7 512 48 512c256.1 0 464-207.5 464-464 0-11.2-7.7-20.9-18.6-23.4z'] }
+  };
+  function iconSvg(name) {
+    const icon = ICONS[name];
+    if (!icon) return '';
+    const paths = icon.paths.map((d, i) => `<path fill="${icon.fills ? icon.fills[i] : 'currentColor'}" d="${d}"></path>`).join('');
+    return `<svg viewBox="${icon.viewBox}" aria-hidden="true">${paths}</svg>`;
+  }
+
+  const state = {
+    enabled: false, destroyed: false,
+    root: null, style: null,
+    timer: 0, routeTimer: 0,
+    screen: 'title', panelPeek: false, peekTicks: 0,
+    joinWatchdog: 0
+  };
+
+  /* gate EXP: solo tiers mftester+ (100-9183). El panel ya mueve este
+     módulo a Experimental y bloquea el toggle; esto es la segunda cerradura
+     contra configs viejas en caché — sin tier, siempre desactivado */
+  const MF_EXP_TIER = (() => {
+    let ok = null;
+    const KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', (e) => {
+      let data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      let level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      const next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && state.enabled) setEnabled(false);
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: () => ok === false };
+  })();
+
+  /* ==================== estilo ====================
+     mismos valores de layout que la réplica (pv-menu-clone), todos los
+     selectores anclados al overlay para no pisar nada del sitio */
+  function makeStyle() {
+    const style = document.createElement('style');
+    style.id = 'mf-pvtitle-style';
+    style.textContent = `
+      ${FONT_URL ? `@font-face{font-family:MFPvTitle;src:url("${FONT_URL}") format("opentype");font-display:swap}` : ''}
+      /* el home nativo se esconde con visibility (no display): el layout sigue
+         computado y getBoundingClientRect no miente, así el sitio no tropieza */
+      #react.${COVER_CLASS} > *{visibility:hidden!important}
+      /* el cielo NO se pinta aquí: detrás del overlay está la escena 3D real
+         de miniblox (mismo three.js que Pv), así que el overlay es transparente
+         y solo aporta la capa de UI */
+      #${OVERLAY_ID}{position:fixed;inset:0;z-index:${OVERLAY_Z};pointer-events:auto;background:transparent;color:#fff;font-family:'MFPvTitle',monospace;font-size:16px;user-select:none;text-shadow:.1em .1em #222}
+      #${OVERLAY_ID} *{margin:0;padding:0;box-sizing:border-box}
+      #${OVERLAY_ID} .pv-screen{position:absolute;inset:0;z-index:1;display:none}
+      #${OVERLAY_ID} .pv-screen.pv-active{display:block}
+      #${OVERLAY_ID} .pv-bg{position:absolute;top:0;left:0;width:100vw;height:100vh;object-fit:cover;z-index:0;pointer-events:none}
+
+      /* ===== botón LITERAL del bundle: componente Button local =====
+         Button = (props) => jsx(ChakraButton, {
+           p: ["2","3","6"], variant: "solid", borderRadius: 0,
+           border: "3px solid black", ...AcrylicBackgroundChakraProps,
+           _hover: { bg: "#545454", background: "rgba(84, 84, 84, 0.6)" },
+           fontSize: ["sm","md","lg"], w: "full", ...
+         })
+         AcrylicBackgroundChakraProps = { backdropFilter:"blur(4px)",
+           bgBlendMode:"exclusion", bg:"rgba(0, 0, 0, .4)" }
+         breakpoints: sm 900px / md 1050px / lg 1450px */
+      #${OVERLAY_ID} .pv-btn{
+        display:inline-flex;align-items:center;justify-content:center;
+        padding:.5rem;font-size:.875rem;font-weight:600;line-height:1.2;letter-spacing:.08em;
+        color:#fff;font-family:inherit;cursor:pointer;
+        background:rgba(0,0,0,.4);background-blend-mode:exclusion;
+        -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+        border:3px solid black;border-radius:0;
+        transition:background .2s ease,border-color .2s ease;
+      }
+      #${OVERLAY_ID} .pv-btn:hover:not(:disabled){background:rgba(84,84,84,.6)}
+      #${OVERLAY_ID} .pv-btn:disabled{opacity:.4;cursor:not-allowed}
+      @media (min-width:900px){#${OVERLAY_ID} .pv-btn{padding:.75rem;font-size:1rem}}
+      @media (min-width:1450px){#${OVERLAY_ID} .pv-btn{padding:1.5rem;font-size:1.125rem}}
+
+      /* ===== title screen ===== */
+      /* Title: <Image2 width="auto" height="4em" src={miniblox} pos="fixed" left="1em" top="1em" zIndex="1" /> */
+      #${OVERLAY_ID} .pv-logo{position:absolute;left:1em;top:1em;z-index:1;display:flex;align-items:center;gap:.25em}
+      #${OVERLAY_ID} .pv-logo .pv-feather{color:#b6a0ff;font-size:1.8em}
+      #${OVERLAY_ID} .pv-logo .pv-logo-img{height:4em;width:auto;display:block}
+      #${OVERLAY_ID} .pv-ico{display:inline-flex;flex:0 0 auto;width:1em;height:1em;align-items:center;justify-content:center}
+      #${OVERLAY_ID} .pv-ico svg{width:100%;height:100%}
+      #${OVERLAY_ID} .pv-discord .pv-discord-img{height:2.5em;display:block}
+
+      /* el HUD de debug y el minimapa van con su CSS inline LITERAL del bundle
+         (bloques __miniHud e injectMinimap2D) — sin reglas propias aquí */
+      #${OVERLAY_ID} .pv-nav{position:absolute;left:1em;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:.55em;z-index:3}
+      /* TitleNav pasa w:"10em" h:"2.5em" al Button (inline props pisan el default) */
+      #${OVERLAY_ID} .pv-nav .pv-btn{width:10em;height:2.5em}
+      /* QuickLaunchButton: Box fixed bottom:1.5em left:50% + Button w:"10em" h:"5em"
+         fontSize:["xl","2xl","3xl"] */
+      #${OVERLAY_ID} .pv-play{position:absolute;left:50%;bottom:1.5em;transform:translateX(-50%);width:10em;height:5em;z-index:3;font-size:1.25rem}
+      @media (min-width:900px){#${OVERLAY_ID} .pv-play{font-size:1.5rem}}
+      @media (min-width:1450px){#${OVERLAY_ID} .pv-play{font-size:1.875rem}}
+      #${OVERLAY_ID} .pv-play .pv-arrow{animation:moveIn 2s infinite}
+      #${OVERLAY_ID} .pv-play .pv-play-label{margin:0 1em}
+      @keyframes moveIn{0%,100%{margin:0 .5em}50%{margin:0 -.3em}}
+      /* Sign In = Button$1 sin props de tamaño (lo dimensiona el padding) */
+      #${OVERLAY_ID} .pv-signin{position:absolute;top:1em;right:1em;z-index:3}
+      #${OVERLAY_ID} .pv-discord{position:absolute;left:.9em;bottom:3em;z-index:3;background:#5865F2;color:#fff;border:0;border-radius:10px;padding:.55em 1em;font-family:Arial,sans-serif;font-weight:bold;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+      #${OVERLAY_ID} .pv-discord .pv-join{font-size:.55em;letter-spacing:.12em}
+      #${OVERLAY_ID} .pv-discord .pv-big{font-size:1.35em;letter-spacing:.03em}
+      #${OVERLAY_ID} .pv-footer{position:absolute;bottom:0;left:0;right:0;z-index:3;font-size:12px;color:#cfc6da;text-shadow:1px 1px 0 #000;padding:.45em .9em;background:rgba(6,4,10,.55)}
+      #${OVERLAY_ID} .pv-footer .pv-link{color:inherit;text-decoration:none;cursor:pointer}
+      #${OVERLAY_ID} .pv-footer .pv-link:hover{text-decoration:underline}
+
+      /* ===== pantallas internas ===== */
+      #${OVERLAY_ID} .pv-page{max-width:60em;margin:0 auto;height:100%;display:flex;flex-direction:column;align-items:center;padding:3.2em 1.5em 1em;overflow-y:auto;background:rgba(5,3,9,.55)}
+      #${OVERLAY_ID} .pv-page-head{width:100%;display:flex;gap:.6em;align-items:center;margin-bottom:1.2em;flex-wrap:wrap}
+      #${OVERLAY_ID} .pv-page-head h1{font-size:1.55em;margin-right:auto}
+      #${OVERLAY_ID} .pv-page-head .pv-btn{height:2.4em;padding:0 1em}
+      #${OVERLAY_ID} .pv-section-title{width:100%;display:flex;align-items:center;gap:.5em;font-size:1.15em;margin:1em 0 .6em;color:#fff;text-shadow:1px 1px 0 #000}
+      /* tarjetas de juego: réplica de ServerListItem
+         (height 4em, borde 3px negro → blanco + scale al hover) */
+      #${OVERLAY_ID} .pv-grid{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5em}
+      #${OVERLAY_ID} .pv-card{position:relative;height:4em;width:100%;background-size:cover;background-position:center;background-repeat:no-repeat;border:3px solid #000;cursor:pointer;display:flex;align-items:center;font-size:1.05em;transition:scale .6s,border-color .12s}
+      #${OVERLAY_ID} .pv-card:hover{border-color:#fff;scale:1.06;z-index:2}
+      #${OVERLAY_ID} .pv-card .pv-name{background:rgba(0,0,0,.55);padding:.18em .55em;text-shadow:1px 1px 0 #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:80%}
+      #${OVERLAY_ID} .pv-card .pv-players{position:absolute;right:.45em;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.55);padding:.1em .45em;font-size:.8em}
+      #${OVERLAY_ID} .pv-search-row{width:100%;display:flex;gap:.5em;margin-bottom:.8em}
+      #${OVERLAY_ID} .pv-search{flex:1;height:2.5em;background:rgba(10,8,14,.85);border:1px solid rgba(255,255,255,.35);color:#fff;font-family:inherit;font-size:1em;padding:0 .8em;outline:none}
+      #${OVERLAY_ID} .pv-search:focus{border-color:#fff}
+      #${OVERLAY_ID} .pv-opt-grid{width:100%;display:grid;grid-template-columns:50% 50%;gap:.5em;justify-items:center}
+      #${OVERLAY_ID} .pv-opt-grid .pv-btn{width:100%;height:2.6em;justify-content:center;font-size:.98em}
+      #${OVERLAY_ID} .pv-connecting-msg{margin-top:40vh;font-size:1.5em;text-shadow:1px 1px 0 #000;text-align:center;padding:0 1em}
+
+      @media (max-width:760px){
+        #${OVERLAY_ID} .pv-grid{grid-template-columns:1fr}
+        #${OVERLAY_ID} .pv-opt-grid{grid-template-columns:1fr}
+        #${OVERLAY_ID} .pv-nav .pv-btn{width:8.6em}
+      }
+    `;
+    return style;
+  }
+
+  /* ==================== HUD de debug + minimapa ====================
+     COPIA LITERAL de los bloques inyectados del bundle original
+     (__miniHud @11951307 e injectMinimap2D @11936980): mismos estilos
+     inline, textos, prompts y lógica. Solo cambia el scope: game/player
+     salen del juego real de miniblox vía pvGame() y las clases internas
+     (Blocks/Materials/BlockPos/GameMode) van con guard typeof porque no
+     existen fuera de su bundle */
+  const pvMini = {
+    hud: null, hudStyle: null, hudRaf: 0, hudTimer: 0,
+    delta: 1000 / 60, last: 0, lt: 0, pObserver: null,
+    mm: null, mmTimer: 0, mmListTimer: 0
+  };
+
+  function pvGame() {
+    return W.miniblox || W.game || W.__MINIBLOX_GAME__ || null;
+  }
+
+  /* --- __miniHud literal --- */
+  function mountDebugHud(container) {
+    if (pvMini.hud) return;
+    pvMini.hudStyle = document.createElement('style');
+    pvMini.hudStyle.textContent =
+      `@font-face{font-family:'Miniblox';src:url('${FONT_URL}') format('opentype');font-display:swap}` +
+      `@font-face{font-family:'Miniblox-Regular';src:url('${FONT_URL}') format('opentype');font-display:swap}`;
+    document.head.appendChild(pvMini.hudStyle);
+    const hud = document.createElement('div');
+    Object.assign(hud.style, {
+      position: 'fixed',
+      top: '8px',
+      left: '8px',
+      zIndex: 999999,
+      color: '#fff',
+      font: 'bold 11px "Miniblox",monospace',
+      textShadow: '1px 1px 0 #000,-1px 1px 0 #000,1px -1px 0 #000,-1px -1px 0 #000',
+      background: 'transparent',
+      pointerEvents: 'none',
+      lineHeight: '1.2',
+      whiteSpace: 'pre'
+    });
+    container.appendChild(hud);
+    pvMini.hud = hud;
+    pvMini.delta = 1000 / 60;
+    pvMini.last = 0;
+    pvMini.lt = 0;
+    const loop = t => {
+      if (!pvMini.hud) return;
+      if (!pvMini.last) pvMini.last = t;
+      const d = t - pvMini.last; pvMini.last = t;
+      pvMini.delta = pvMini.delta * 0.9 + d * 0.1;
+      pvMini.hudRaf = requestAnimationFrame(loop);
+    };
+    const ram = () => performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)}/${Math.round(performance.memory.totalJSHeapSize / 1048576)} MB` : '???/??? MB';
+    const ping = () => pvGame()?.ping ?? W.ws?.latency ?? W.socket?.ping ?? '?';
+    const vram = () => {
+      const r = W.renderer?.info || pvGame()?.renderer?.info || W.MasterRenderer?.renderer?.info;
+      return r?.memory ? `${r.memory.textures ?? '?'} ${r.memory.geometries ?? '?'}` : '? ?';
+    };
+    const update = () => {
+      if (!pvMini.hud) return;
+      const [tex, geo] = vram().split(' ');
+      pvMini.hud.textContent = `FPS ${Math.round(1000 / pvMini.delta)}\n RAM ${ram()}\n VRAM tex ${tex} geo ${geo}\n Ping ${ping()}ms\n CPU ${Math.round(Math.min(99, pvMini.lt / 10))}%\n GPU ${Math.round(pvMini.delta / 16.67 * 100)}%`;
+      pvMini.lt = 0;
+    };
+    try {
+      pvMini.pObserver = new PerformanceObserver(l => { for (const e of l.getEntries()) pvMini.lt += e.duration; });
+      pvMini.pObserver.observe({ entryTypes: ['longtask'] });
+    } catch (_) {}
+    pvMini.hudRaf = requestAnimationFrame(loop);
+    pvMini.hudTimer = setInterval(update, 1000);
+    update();
+  }
+
+  function unmountDebugHud() {
+    if (pvMini.hudRaf) cancelAnimationFrame(pvMini.hudRaf);
+    if (pvMini.hudTimer) clearInterval(pvMini.hudTimer);
+    try { pvMini.pObserver?.disconnect(); } catch (_) {}
+    pvMini.hudRaf = 0; pvMini.hudTimer = 0; pvMini.pObserver = null;
+    pvMini.hud?.remove(); pvMini.hud = null;
+    pvMini.hudStyle?.remove(); pvMini.hudStyle = null;
+  }
+
+  /* --- injectMinimap2D literal --- */
+  function mountMinimap(container) {
+    if (pvMini.mm || container.querySelector('#minimap-container')) return;
+    let minimapScale = 3;
+    const updateIntervalMs = 250;
+    const size = 200;
+    const half = size / 2;
+    const MAX_RANGE = 40;
+    let waypoints = [];
+    const WAYPOINT_COLORS = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#ff8800', '#ff0088'];
+    let nextWaypointColor = 0;
+    try {
+      const saved = localStorage.getItem('minimap_waypoints');
+      if (saved) waypoints = JSON.parse(saved);
+    } catch {}
+    const blockCache = new Map();
+    let lastCacheCleanup = Date.now();
+    const CACHE_LIFETIME = 2000;
+
+    // ========== CREAR UI (estilos literales) ==========
+    const mm = document.createElement('div');
+    mm.id = 'minimap-container';
+    mm.style.cssText = 'position:fixed;top:10px;right:10px;z-index:9999;font-family:Miniblox-Regular,sans-serif;user-select:none';
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    canvas.style.cssText = 'border:1px solid #888;background:rgba(0,0,0,0.25);image-rendering:pixelated;cursor:crosshair';
+    const coords = document.createElement('div');
+    coords.style.cssText = 'margin-top:6px;padding:2px 4px;background:rgba(0,0,0,0.3);color:#fff;font-size:12px';
+    const waypointList = document.createElement('div');
+    waypointList.style.cssText = 'margin-top:6px;max-height:150px;overflow-y:auto;background:rgba(0,0,0,0.3);padding:4px;font-size:11px';
+    mm.appendChild(canvas);
+    mm.appendChild(coords);
+    mm.appendChild(waypointList);
+    container.appendChild(mm);
+    pvMini.mm = mm;
+    const ctx = canvas.getContext('2d');
+
+    function currentPlayer() {
+      const g = pvGame();
+      if (g?.player?.pos) return g.player;
+      // en el título (sin partida) el jugador real está en 0,0,0 como en Pv
+      return { id: 0, pos: { x: 0, y: 0, z: 0 }, rotationYaw: 0 };
+    }
+
+    // ========== GUARDAR WAYPOINTS ==========
+    function saveWaypoints() {
+      try { localStorage.setItem('minimap_waypoints', JSON.stringify(waypoints)); } catch {}
+    }
+
+    // ========== ACTUALIZAR LISTA DE WAYPOINTS ==========
+    function updateWaypointList() {
+      if (waypoints.length === 0) {
+        waypointList.innerHTML = '<div style="color:#888;padding:4px">Sin waypoints (click derecho en mapa)</div>';
+        return;
+      }
+      const pl = currentPlayer();
+      waypointList.innerHTML = '';
+      waypoints.forEach((wp, idx) => {
+        const dist = pl ? Math.sqrt(Math.pow(wp.x - pl.pos.x, 2) + Math.pow(wp.z - pl.pos.z, 2)) : 0;
+        const item = document.createElement('div');
+        item.style.cssText = `padding:3px;margin:2px 0;background:rgba(0,0,0,0.4);border-left:3px solid ${wp.color};cursor:pointer;display:flex;justify-content:space-between;align-items:center`;
+        item.innerHTML = `
+          <span style="color:#fff">${wp.name}</span>
+          <span style="color:#aaa;font-size:10px">${dist.toFixed(0)}m</span>
+        `;
+        item.onclick = () => { wp.highlight = Date.now(); };
+        item.ondblclick = (e) => {
+          e.stopPropagation();
+          if (confirm(`¿Eliminar waypoint "${wp.name}"?`)) {
+            waypoints.splice(idx, 1);
+            saveWaypoints();
+            updateWaypointList();
+          }
+        };
+        waypointList.appendChild(item);
+      });
+    }
+
+    // ========== CLICK DERECHO EN CANVAS = CREAR WAYPOINT ==========
+    canvas.oncontextmenu = (e) => {
+      e.preventDefault();
+      const pl = currentPlayer();
+      if (!pl) return;
+      const rect = canvas.getBoundingClientRect();
+      const canvasX = e.clientX - rect.left;
+      const canvasY = e.clientY - rect.top;
+      const dx = (canvasX - half) * minimapScale;
+      const dz = (canvasY - half) * minimapScale;
+      const worldX = Math.round(pl.pos.x + dx);
+      const worldZ = Math.round(pl.pos.z + dz);
+      const name = prompt('Nombre del waypoint:', `WP ${waypoints.length + 1}`);
+      if (!name) return;
+      const wp = {
+        name: name,
+        x: worldX,
+        y: Math.round(pl.pos.y),
+        z: worldZ,
+        color: WAYPOINT_COLORS[nextWaypointColor % WAYPOINT_COLORS.length]
+      };
+      nextWaypointColor++;
+      waypoints.push(wp);
+      saveWaypoints();
+      updateWaypointList();
+    };
+
+    // ========== FUNCIONES DE COLOR ==========
+    function colorForBlock2D(block) {
+      let name = (block && block.name) || "";
+      if (!name) return "rgba(100,100,100,0.5)";
+      name = name.toLowerCase();
+      if ((typeof Blocks !== 'undefined' && block === Blocks.water) || name.includes("water")) return "rgba(0,150,255,0.6)";
+      if (name.includes("lava")) return "rgba(255,80,0,0.7)";
+      if (name.includes("grass")) return "rgba(0,255,0,0.7)";
+      if (name.includes("stone")) return "rgba(150,150,150,0.8)";
+      if (name.includes("dirt")) return "rgba(120,70,30,0.8)";
+      if (name.includes("sand")) return "rgba(255,230,100,0.7)";
+      if (name.includes("leaves")) return "rgba(40,160,40,0.8)";
+      if (name.includes("log") || name.includes("wood")) return "rgba(100,70,40,0.8)";
+      return "rgba(100,100,100,0.5)";
+    }
+
+    function drawDot(x, y, color, sizePx) {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x - sizePx / 2), Math.round(y - sizePx / 2), sizePx, sizePx);
+    }
+
+    function getBlockCached(x, y, z) {
+      const key = `${x},${y},${z}`;
+      if (blockCache.has(key)) return blockCache.get(key);
+      try {
+        const g = pvGame();
+        if (!g?.world?.getBlockState) return null;
+        const pos = typeof BlockPos !== 'undefined' ? new BlockPos(x, y, z) : { x, y, z };
+        const block = g.world.getBlockState(pos).getBlock();
+        blockCache.set(key, block);
+        return block;
+      } catch {
+        return null;
+      }
+    }
+
+    // ========== RENDER ==========
+    const render = () => {
+      try {
+        if (typeof Options$1 !== 'undefined' && Options$1.minimap && !Options$1.minimap.value) {
+          mm.style.display = 'none';
+          return;
+        }
+        mm.style.display = 'block';
+        const g = pvGame();
+        const pl = currentPlayer();
+
+        const now = Date.now();
+        if (now - lastCacheCleanup > CACHE_LIFETIME) {
+          blockCache.clear();
+          lastCacheCleanup = now;
+        }
+
+        ctx.clearRect(0, 0, size, size);
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.fillRect(0, 0, size, size);
+
+        const centerX = half;
+        const centerY = half;
+        const rangeBlocks = Math.min(MAX_RANGE, Math.floor(half * minimapScale));
+        const sampleStep = Math.max(2, Math.floor(minimapScale));
+        const baseX = Math.floor(pl.pos.x);
+        const baseZ = Math.floor(pl.pos.z);
+        const baseY = Math.floor(pl.pos.y);
+
+        // Dibujar bloques
+        for (let dz = -rangeBlocks; dz <= rangeBlocks; dz += sampleStep) {
+          for (let dx = -rangeBlocks; dx <= rangeBlocks; dx += sampleStep) {
+            const worldX = baseX + dx;
+            const worldZ = baseZ + dz;
+            const sx = centerX + dx / minimapScale;
+            const sy = centerY + dz / minimapScale;
+            const block = getBlockCached(worldX, baseY, worldZ);
+            if (block && (typeof Materials === 'undefined' || block.material !== Materials.air)) {
+              drawDot(sx, sy, colorForBlock2D(block), 1);
+            }
+          }
+        }
+
+        // Dibujar waypoints
+        waypoints.forEach(wp => {
+          const dx = wp.x - pl.pos.x;
+          const dz = wp.z - pl.pos.z;
+          const sx = centerX + dx / minimapScale;
+          const sy = centerY + dz / minimapScale;
+          ctx.strokeStyle = wp.color + '40';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(centerX, centerY);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
+          ctx.fillStyle = wp.color;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 6);
+          ctx.lineTo(sx - 4, sy + 2);
+          ctx.lineTo(sx + 4, sy + 2);
+          ctx.closePath();
+          ctx.fill();
+          if (wp.highlight && now - wp.highlight < 2000) {
+            const pulse = Math.sin((now - wp.highlight) / 100) * 0.5 + 0.5;
+            ctx.strokeStyle = wp.color;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 8 + pulse * 4, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#fff';
+          ctx.font = '10px Miniblox-Regular, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(wp.name, sx, sy + 12);
+        });
+
+        // Dibujar jugadores
+        try {
+          if (g?.world?.playersIterator) {
+            for (const p of g.world.playersIterator()) {
+              if (!p || p.id === pl.id) continue;
+              const dx = p.pos.x - pl.pos.x;
+              const dz = p.pos.z - pl.pos.z;
+              if (Math.abs(dx) > rangeBlocks || Math.abs(dz) > rangeBlocks) continue;
+              const sx = centerX + dx / minimapScale;
+              const sy = centerY + dz / minimapScale;
+              let color = '#3498db';
+              try {
+                if (typeof GameMode !== 'undefined') {
+                  if (p.mode === GameMode.SPECTATOR) color = '#95a5a6';
+                  else if (p.mode === GameMode.CREATIVE) color = '#00ffff';
+                }
+              } catch {}
+              drawDot(sx, sy, color, 3);
+            }
+          }
+        } catch {}
+
+        // Dibujar mobs
+        try {
+          let entityCount = 0;
+          const entities = g?.world?.entities?.values?.() ?? [];
+          for (const e of entities) {
+            if (entityCount++ > 50) break;
+            if (!e?.pos || e?.isPlayer) continue;
+            const dx = e.pos.x - pl.pos.x;
+            const dz = e.pos.z - pl.pos.z;
+            if (Math.abs(dx) > rangeBlocks || Math.abs(dz) > rangeBlocks) continue;
+            const sx = centerX + dx / minimapScale;
+            const sy = centerY + dz / minimapScale;
+            drawDot(sx, sy, '#e67e22', 2);
+          }
+        } catch {}
+
+        // Jugador centrado
+        ctx.fillStyle = '#e74c3c';
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dirección del jugador
+        try {
+          const yaw = (pl.rotationYaw || 0) * Math.PI / 180;
+          ctx.strokeStyle = '#e74c3c';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(centerX, centerY);
+          ctx.lineTo(centerX + Math.sin(yaw) * 8, centerY - Math.cos(yaw) * 8);
+          ctx.stroke();
+        } catch {}
+
+        coords.textContent = `x: ${pl.pos.x.toFixed(1)}  y: ${pl.pos.y.toFixed(1)}  z: ${pl.pos.z.toFixed(1)}`;
+      } catch (err) {}
+    };
+
+    pvMini.mmTimer = setInterval(render, updateIntervalMs);
+    updateWaypointList();
+    pvMini.mmListTimer = setInterval(updateWaypointList, 1000);
+    render();
+  }
+
+  function unmountMinimap() {
+    if (pvMini.mmTimer) clearInterval(pvMini.mmTimer);
+    if (pvMini.mmListTimer) clearInterval(pvMini.mmListTimer);
+    pvMini.mmTimer = 0; pvMini.mmListTimer = 0;
+    pvMini.mm?.remove(); pvMini.mm = null;
+  }
+
+  /* ==================== detección del home ====================
+     misma idea que MF_MenuHub: solo el home de verdad (ruta '/' con el
+     layout de 3 paneles del sitio vivo). en partida el layout desaparece
+     y el overlay se apaga solo, sin pelear con nadie */
+  function findHomeLayout(root) {
+    for (const shell of root.children || []) {
+      if (shell.children.length !== 3) continue;
+      const panels = [...shell.children];
+      const center = panels.find(panel => panel.querySelectorAll('a[href^="/game/"]').length >= 2);
+      if (!center || center.querySelectorAll('[role="button"],button').length < 3) continue;
+      const nav = panels.find(panel => panel !== center && panel.querySelectorAll('button').length >= 5);
+      const right = panels.find(panel => panel !== center && panel !== nav && panel.querySelector('button'));
+      if (!nav || !right) continue;
+      return { nav, center, right };
+    }
+    return null;
+  }
+
+  function isTitleUsable() {
+    if (location.pathname !== '/' && location.pathname !== '/index.html') return false;
+    const react = document.getElementById('react');
+    if (!react) return false;
+    return !!findHomeLayout(react);
+  }
+
+  /* ==================== join real ====================
+     la instancia Game del sitio se lee SOLO LECTURA desde la fiber de react
+     (mismo camino que FpsBoost usa para los gráficos). a diferencia del resto
+     de los módulos NO exigimos player/world: en el home todavía no existen y
+     lo que necesitamos es el par queue()/connect() del GameContext */
+  function isGameHandle(candidate) {
+    return !!(candidate &&
+      typeof candidate.queue === 'function' &&
+      typeof candidate.connect === 'function' &&
+      typeof candidate.inGame === 'function');
+  }
+
+  function findGameHandle() {
+    for (const candidate of [W.miniblox, W.__MINIBLOX_GAME__]) {
+      if (isGameHandle(candidate)) return candidate;
+    }
+    try {
+      const react = document.querySelector('#react');
+      if (!react) return null;
+      for (const value of Object.values(react)) {
+        const game = value?.updateQueue?.baseState?.element?.props?.game;
+        if (isGameHandle(game)) return game;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function clearJoinWatchdog() {
+    if (state.joinWatchdog) { clearTimeout(state.joinWatchdog); state.joinWatchdog = 0; }
+  }
+
+  function joinGame(game) {
+    const join = game.join || {};
+    if (join.queue) {
+      const handle = findGameHandle();
+      if (handle) {
+        try {
+          handle.queue(join.queue, join.config);
+          // el sitio se lleva la partida él solo: navega a /connecting/... y el
+          // watcher de ruta esconde el overlay. perro guardián por si la llamada
+          // no llega a navegar (site nuevo, lo que sea): quicklaunch nativo
+          clearJoinWatchdog();
+          state.joinWatchdog = setTimeout(() => {
+            state.joinWatchdog = 0;
+            if (state.enabled && !state.destroyed && isTitleUsable() && !state.panelPeek) {
+              try { location.assign('/quicklaunch'); } catch (_) {}
+            }
+          }, 4000);
+          return;
+        } catch (_) {}
+      }
+      // sin instancia de Game visible desde MAIN: en vez de piratear nada,
+      // ruta nativa de siempre (el quicklaunch del sitio hace el mismo queue)
+      try { location.assign('/quicklaunch'); } catch (_) {}
+      return;
+    }
+    // sandbox: modal de servers/crear mundo = estado de React, desde MAIN no
+    // se puede disparar sin ser intrusivos → quicklaunch nativo y a correr
+    try { location.assign(join.route || '/quicklaunch'); } catch (_) {}
+  }
+
+  /* ==================== overlay ==================== */
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function navButton(label, icon, opts = {}) {
+    const button = el('button', 'pv-btn');
+    button.type = 'button';
+    if (opts.disabled) button.disabled = true;
+    if (opts.nav) button.dataset.nav = opts.nav;
+    else if (opts.action) button.addEventListener('click', opts.action);
+    const ico = el('span', 'pv-ico');
+    ico.innerHTML = iconSvg(icon);
+    // TitleNav: <Button><FaCog/><Text ml="0.5em">label</Text></Button>
+    const text = el('span', 'pv-nav-label');
+    text.style.marginLeft = '0.5em';
+    text.textContent = label;
+    button.append(ico, text);
+    return button;
+  }
+
+  function buildCard(game) {
+    const card = el('div', 'pv-card');
+    card.dataset.game = game.id;
+    card.title = game.desc;
+    const url = pvAsset(game.img);
+    if (url) card.style.backgroundImage = `url("${url}")`;
+    else card.style.backgroundColor = game.color;   // sin getURL: color sólido del catálogo
+    card.append(el('span', 'pv-name', game.name), el('span', 'pv-players', String(game.players)));
+    card.addEventListener('click', () => onCardClick(game));
+    return card;
+  }
+
+  function renderGrids(filter = '') {
+    if (!state.root) return;
+    const f = String(filter || '').trim().toLowerCase();
+    const match = g => !f || g.name.toLowerCase().includes(f) || g.desc.toLowerCase().includes(f);
+    const minigames = state.root.querySelector('#pv-grid-minigames');
+    const sandbox = state.root.querySelector('#pv-grid-sandbox');
+    if (minigames) {
+      minigames.replaceChildren(...MINIGAMES.filter(match).map(buildCard));
+    }
+    if (sandbox) {
+      sandbox.replaceChildren(...SANDBOX.filter(match).map(buildCard));
+    }
+  }
+
+  function showScreen(name) {
+    state.screen = name;
+    if (name !== 'connecting') clearJoinWatchdog();
+    for (const screen of state.root?.querySelectorAll('.pv-screen') || []) {
+      screen.classList.toggle('pv-active', screen.dataset.screen === name);
+    }
+  }
+
+  function onCardClick(game) {
+    const msg = state.root?.querySelector('#pv-connecting-msg');
+    if (msg) msg.textContent = `Connecting to ${game.name}... (Attempt 1)`;
+    showScreen('connecting');
+    joinGame(game);
+  }
+
+  // Settings del sidebar: aparta el overlay y abre el panel de MiniFeather
+  // (mismo CustomEvent que ya usa el botón MODS del rail de MF_MenuHub)
+  function openMiniFeatherPanel() {
+    state.panelPeek = true;
+    state.peekTicks = 0;
+    syncRoute();
+    try { document.dispatchEvent(new CustomEvent('minifeather:open-panel')); } catch (_) {}
+  }
+
+  function buildOverlay() {
+    const root = el('div');
+    root.id = OVERLAY_ID;
+    // como MenuHub: el repintado i18n del sitio no debe tocar este overlay
+    root.setAttribute('data-mf-i18n-skip', 'true');
+
+    // Title: <Image2 src={title} pos="fixed" top="0" left="0" width="100vw"
+    // height="100vh" objectFit="cover" /> — title = "/assets/default-DKNlYibk.png"
+    const bg = document.createElement('img');
+    bg.className = 'pv-bg';
+    bg.alt = '';
+    bg.src = pvAsset('default-DKNlYibk.png');
+    root.append(bg);
+
+    /* ---- title screen ---- */
+    const title = el('div', 'pv-screen pv-active');
+    title.dataset.screen = 'title';
+    const logo = el('div', 'pv-logo');
+    const logoUrl = pvAsset('miniblox-Dj36hMhG.png');
+    if (logoUrl) {
+      const img = document.createElement('img');
+      img.className = 'pv-logo-img';
+      img.src = logoUrl;
+      img.alt = 'Miniblox';
+      logo.append(img);
+    } else {
+      // userscript sin getURL: fallback a texto
+      logo.append(document.createTextNode('MINIBLOX '), el('span', 'pv-feather', '❦'));
+    }
+    const nav = el('div', 'pv-nav');
+    nav.append(
+      navButton('Settings', 'cog', { action: openMiniFeatherPanel }),
+      navButton('Friends', 'users', { disabled: true }),
+      navButton('Party', 'party', { disabled: true }),
+      navButton('Shop', 'cart', { disabled: true }),
+      navButton('Rankings', 'leaderboard', { nav: 'rankings' }),
+      navButton('Contact', 'phone', { disabled: true })
+    );
+    const play = el('button', 'pv-btn pv-play');
+    play.type = 'button';
+    play.dataset.nav = 'games';
+    // children literales del QuickLaunchButton: ">>" (moveIn) + Play margin 0 1em + "<<" (moveIn)
+    play.append(el('span', 'pv-arrow', '>>'), el('span', 'pv-play-label', 'Play'), el('span', 'pv-arrow', '<<'));
+    const signin = el('button', 'pv-btn pv-signin');
+    signin.type = 'button';
+    signin.textContent = 'Sign In';   // decorativo, como en el juego sin login
+    const discord = el('div', 'pv-discord');
+    const discUrl = pvAsset('join-discord-73c5Y2Jf.png');
+    if (discUrl) {
+      const img = document.createElement('img');
+      img.className = 'pv-discord-img';
+      img.src = discUrl;
+      img.alt = 'Join our Discord';
+      discord.append(img);
+    } else {
+      discord.append(el('span', 'pv-join', 'JOIN OUR'), el('span', 'pv-big', 'DISCORD'));
+    }
+    const footer = el('div', 'pv-footer');
+    footer.append('Miniblox v3.41.38 | ');
+    for (const label of ['Privacy', 'Terms', 'Partner Sites', 'Cookies', 'Game Rules', 'How to Play']) {
+      const link = el('span', 'pv-link', label);
+      footer.append(link, ' | ');
+    }
+    footer.removeChild(footer.lastChild);   // sobra el separador final
+    title.append(logo, nav, play, signin, discord, footer);
+
+    /* ---- buscador de juegos ---- */
+    const games = el('div', 'pv-screen');
+    games.dataset.screen = 'games';
+    const page = el('div', 'pv-page');
+    const head = el('div', 'pv-page-head');
+    const back = el('button', 'pv-btn');
+    back.type = 'button';
+    back.dataset.nav = 'title';
+    back.textContent = 'Back';
+    const direct = el('button', 'pv-btn');
+    direct.type = 'button';
+    direct.textContent = 'Direct Connect';
+    // el sitio tiene la ruta nativa real (caso 1 del QuickLaunchButton del bundle)
+    direct.addEventListener('click', () => {
+      try { location.assign('/direct_connect'); } catch (_) {}
+    });
+    head.append(back, el('h1', null, 'Play'), direct);
+    const searchRow = el('div', 'pv-search-row');
+    const search = el('input', 'pv-search');
+    search.id = 'pv-game-search';
+    search.type = 'text';
+    search.placeholder = 'Search games...';
+    search.addEventListener('input', e => renderGrids(e.target.value));
+    searchRow.append(search);
+    const gridMinigames = el('div', 'pv-grid');
+    gridMinigames.id = 'pv-grid-minigames';
+    const gridSandbox = el('div', 'pv-grid');
+    gridSandbox.id = 'pv-grid-sandbox';
+    page.append(
+      head, searchRow,
+      el('div', 'pv-section-title', '🎮 Minigames'),
+      gridMinigames,
+      el('div', 'pv-section-title', '🌍 Sandbox'),
+      gridSandbox
+    );
+    games.append(page);
+
+    /* ---- rankings (placeholder fiel del title real) ---- */
+    const rankings = el('div', 'pv-screen');
+    rankings.dataset.screen = 'rankings';
+    const rankPage = el('div', 'pv-page');
+    const rankHead = el('div', 'pv-page-head');
+    const rankBack = el('button', 'pv-btn');
+    rankBack.type = 'button';
+    rankBack.dataset.nav = 'title';
+    rankBack.textContent = 'Back';
+    rankHead.append(rankBack, el('h1', null, 'Leaderboards'));
+    const tabs = el('div', 'pv-opt-grid');
+    tabs.id = 'pv-rankings-tabs';
+    for (const tab of RANKINGS_TABS) {
+      const btn = el('button', 'pv-btn', tab);
+      btn.type = 'button';
+      tabs.append(btn);
+    }
+    rankPage.append(rankHead, tabs);
+    rankings.append(rankPage);
+
+    /* ---- connecting ---- */
+    const connecting = el('div', 'pv-screen');
+    connecting.dataset.screen = 'connecting';
+    const msg = el('div', 'pv-connecting-msg');
+    msg.id = 'pv-connecting-msg';
+    msg.textContent = 'Connecting... (Attempt 1)';
+    connecting.append(msg);
+
+    root.append(title, games, rankings, connecting);
+
+    // navegación por delegación (data-nav), como la réplica
+    root.addEventListener('click', event => {
+      const target = event.target.closest?.('[data-nav]');
+      if (target) showScreen(target.dataset.nav);
+    });
+
+    // HUD de debug + minimapa: bloques literales del bundle (__miniHud /
+    // injectMinimap2D), montados como hijos del overlay
+    mountDebugHud(root);
+    mountMinimap(root);
+
+    renderGrids();
+    return root;
+  }
+
+  /* ==================== sync de ruta ====================
+     overlay visible SOLO en el home real; fuera de ahí se esconde y quita
+     el cover. MenuHub puede estar encendido a la vez: no tocamos sus clases
+     y el overlay vive por encima (z 2147483000 > su z 6), nadie pelea */
+  function syncRoute() {
+    if (!state.enabled || state.destroyed) return;
+    const react = document.getElementById('react');
+    const want = !state.panelPeek && isTitleUsable();
+    if (want) {
+      if (!state.root?.isConnected) {
+        state.root = buildOverlay();
+        (document.body || document.documentElement).appendChild(state.root);
+        showScreen(state.screen || 'title');
+      }
+      state.root.style.display = 'block';
+      try { react?.classList.add(COVER_CLASS); } catch (_) {}
+    } else {
+      if (state.root) {
+        state.root.style.display = 'none';
+      }
+      try { react?.classList.remove(COVER_CLASS); } catch (_) {}
+    }
+    // peek del panel: mientras #mf-gui esté abierto el overlay queda apartado;
+    // cuando el usuario lo cierra (display none / opacity 0 / unload), vuelve
+    if (state.panelPeek) {
+      const gui = document.getElementById('mf-gui');
+      const guiOpen = !!gui && gui.style.display === 'block' && gui.style.opacity !== '0';
+      if (guiOpen) state.peekTicks = 0;
+      else if (++state.peekTicks >= 2) {
+        state.panelPeek = false;
+        state.peekTicks = 0;
+        syncRoute();
+      }
+    }
+  }
+
+  function scheduleSync() {
+    if (!state.enabled || state.destroyed || state.timer) return;
+    state.timer = setTimeout(() => {
+      state.timer = 0;
+      syncRoute();
+    }, 400);
+  }
+
+  function onKeydown(event) {
+    if (event.key !== 'Escape' || !state.enabled || state.destroyed) return;
+    // nada de secuestrar Esc en partida o con el panel de MiniFeather abierto
+    if (!isTitleUsable() || state.panelPeek) return;
+    if (state.screen !== 'title') {
+      event.stopPropagation();
+      showScreen('title');
+    }
+  }
+
+  function setEnabled(value) {
+    const next = !!value;
+    if (next && MF_EXP_TIER.locked()) {
+      try { console.info('[pvtitle] bloqueado: módulo EXP (requiere rango tester)'); } catch (_) {}
+      return;
+    }
+    if (state.enabled === next || state.destroyed) return;
+    state.enabled = next;
+    if (next) {
+      state.style = makeStyle();
+      (document.head || document.documentElement).appendChild(state.style);
+      state.timer = 0;
+      W.addEventListener('popstate', scheduleSync);
+      W.addEventListener('hashchange', scheduleSync);
+      document.addEventListener('keydown', onKeydown, true);
+      // watcher barato de ruta: el overlay solo tiene sentido en el home y el
+      // sitio navega en SPA (queue, direct connect...) sin avisar por eventos
+      if (!state.routeTimer) {
+        state.routeTimer = setInterval(scheduleSync, 400);
+      }
+      syncRoute();
+    } else {
+      clearJoinWatchdog();
+      if (state.routeTimer) { clearInterval(state.routeTimer); state.routeTimer = 0; }
+      if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+      unmountDebugHud();
+      unmountMinimap();
+      W.removeEventListener('popstate', scheduleSync);
+      W.removeEventListener('hashchange', scheduleSync);
+      document.removeEventListener('keydown', onKeydown, true);
+      state.root?.remove();
+      state.root = null;
+      state.screen = 'title';
+      state.panelPeek = false;
+      state.peekTicks = 0;
+      // restaurar la UI nativa SIEMPRE, incluso si el overlay nunca llegó a verse
+      try { document.getElementById('react')?.classList.remove(COVER_CLASS); } catch (_) {}
+      state.style?.remove();
+      state.style = null;
+    }
+  }
+
+  function onConfig(event) {
+    let detail = event?.detail;
+    if (typeof detail === 'string') {
+      try { detail = JSON.parse(detail); } catch (_) { detail = {}; }
+    }
+    setEnabled(!!detail?.enabled);
+  }
+
+  document.addEventListener(EVENT_NAME, onConfig);
+
+  W.MF_PvTitle = Object.freeze({
+    setEnabled,
+    get enabled() { return state.enabled; }
+  });
+
+  function destroyScope() {
+    if (state.destroyed) return;
+    // setEnabled ANTES de marcar destroyed: setEnabled se corta si destroyed
+    // ya está puesto y dejaría el overlay montado (descubierto con el smoke)
+    setEnabled(false);
+    state.destroyed = true;
+    document.removeEventListener(EVENT_NAME, onConfig);
+    if (W.__MF_PVTITLE_SCOPE__?.destroy === destroyScope) delete W.__MF_PVTITLE_SCOPE__;
+  }
+
+  W.__MF_PVTITLE_SCOPE__ = { destroy: destroyScope };
+})();
+
+//# sourceURL=MF:src/UI/MF_PvTitle.js
+
 /* ==== mf module: src/P2P/MF_VoiceSignalBridge.js ==== */
 (() => {
   'use strict';
@@ -111840,6 +113470,12 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "elytraFlightSave": "Save",
     "noWeather": "No Weather",
     "noWeatherDesc": "Hide rain, snow, storm darkness, weather particles, lightning and weather sounds locally.",
+    "expToysTitle": "Toy modules (never for survival/PvP)",
+    "expToysDesc": "Joke features that don't belong in a survival or PvP client: horror mode, duck mobs, pat-pat, idle bots and the rhythm minigame. Locked behind tester rank.",
+    "fpsTurbo": "FPS Turbo",
+    "fpsTurboDesc": "Adaptive booster: drops render scale only when FPS falls below target, boxes distant players and caps far tile entities. Reports measured gains (A/B).",
+    "pvTitle": "PV Title Screen",
+    "pvTitleDesc": "Replaces the Miniblox home with the classic full-screen title hub: sidebar, Play and the game browser.",
     "fullBright": "FullBright",
     "fullBrightDesc": "Brighten dark areas to a comfortable visibility level without boosting emissive blocks or saturation.",
     "fullBrightSettings": "FullBright lighting",
@@ -112241,7 +113877,7 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "panelBackgroundColor": "Panel background",
     "resetPanelCustomization": "Reset customization",
     "panelScale": "Page zoom",
-    "pageZoomEnabled": "Apply page zoom",
+    "pageZoomEnabled": "Apply interface scale",
     "pageZoomHint": "Browser zoom (Ctrl+scroll), affects the whole page",
     "experimentalTitle": "Experimental Lab",
     "experimentalDesc": "A separate home for ambitious features that are still being tested. New experiments can plug into this page without filling the rest of the client.",
@@ -112729,6 +114365,12 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "elytraFlightSave": "Guardar",
     "noWeather": "Sin Clima",
     "noWeatherDesc": "Oculta localmente la lluvia, nieve, oscuridad de tormenta, partículas, rayos y sonidos del clima.",
+    "expToysTitle": "Módulos juguete (nunca para survival/PvP)",
+    "expToysDesc": "Features de broma que no pintan en un cliente de survival o PvP: modo horror, patos, palmadas, bots idle y el minijuego de ritmo. Bloqueados tras el rango tester.",
+    "fpsTurbo": "Turbo FPS",
+    "fpsTurboDesc": "Booster adaptativo: baja la escala de render solo cuando los FPS caen del objetivo, pone cajas a los jugadores lejanos y limita los tile entities lejanos. Reporta la ganancia medida (A/B).",
+    "pvTitle": "Pantalla de título PV",
+    "pvTitleDesc": "Reemplaza el home de Miniblox con el hub clásico a pantalla completa: sidebar, Play y el buscador de juegos.",
     "fullBright": "FullBright",
     "fullBrightDesc": "Aclara las zonas oscuras a un nivel cómodo sin aumentar el brillo de bloques emisivos ni la saturación.",
     "fullBrightSettings": "Iluminación de FullBright",
@@ -113097,7 +114739,7 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "panelAccentColor": "Color principal",
     "panelBackgroundColor": "Fondo del panel",
     "panelScale": "Zoom de página",
-    "pageZoomEnabled": "Aplicar zoom de página",
+    "pageZoomEnabled": "Aplicar escala de la interfaz",
     "pageZoomHint": "Zoom del navegador (Ctrl+ruedita), afecta toda la página",
     "resetPanelCustomization": "Restablecer personalización",
     "experimentalTitle": "Laboratorio Experimental",
@@ -123337,6 +124979,21 @@ function normalize(entry) {
     { id: 'about', icon: '🪶', labelKey: 'tabAbout' }
   ];
 
+  // módulos "juguete" que no pinta nada en survival/pvp competitivo (horror,
+  // spider-*, bots, minijuegos): viven SOLO en la pestaña experimental y
+  // quedan bloqueados sin tier mftester+ (100-9183)
+  const EXP_EXCLUSIVE_KEYS = Object.freeze(new Set([
+    'horror', 'duckMobs', 'patPat', 'idlePlayerBot', 'rhythmParkour', 'pvTitle'
+  ]));
+
+  function expGated(key) {
+    return EXP_EXCLUSIVE_KEYS.has(key) || String(key).startsWith('experimental');
+  }
+
+  function expAllowed(key) {
+    return !expGated(key) || experimentalTierOk === true;
+  }
+
   const MODULE_VERSION = chrome.runtime?.getManifest?.().version || '4.9.2';
 
   const ELYTRA_FLIGHT_PRESETS = Object.freeze({
@@ -123927,6 +125584,7 @@ function normalize(entry) {
     rebrand: true,
     classicTitle: false,
     menuHub: false,
+    pvTitle: false,
     supportAds: false,
     startupAnimation: true,
     discord: true,
@@ -123958,6 +125616,7 @@ function normalize(entry) {
     fullBright: false,
     fullBrightFloor: 0.16,
     fullBrightNatural: true,
+    fpsTurbo: false,
     antiAfk: false,
     antiAfkDelay: 120,
     autoSprint: false,
@@ -124028,10 +125687,10 @@ function normalize(entry) {
     deferredExposure: 0.8,
     deferredSaturation: 1.0,
     deferredBloom: 0.13,
-    waterStyle: false,
-    waterStyleAlpha: 0.12,
+    waterStyle: true,
+    waterStyleAlpha: 0.72,
     waterStyleTintMix: 0.85,
-    waterStyleWaveScale: 2.0,
+    waterStyleWaveScale: 1.25,
     waterStyleAcrylic: 0.55,
     kotoSky: false,
     kotoSkyStrength: 1.0,
@@ -124077,7 +125736,7 @@ function normalize(entry) {
     halloweenTheme: true,
     halloweenAnimations: true,
     panelBackgroundColor: '#0e1115',
-    panelScale: 68,
+    panelScale: 100,
     pageZoomEnabled: true,
     experimentalRealistic: false,
     experimentalRealisticLevel: 'medium',
@@ -124148,18 +125807,72 @@ function normalize(entry) {
   function clampPanelScale(value) {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return DEFAULT_SETTINGS.panelScale;
-    return Math.min(120, Math.max(50, n));
+    // sin bloqueo artificial: solo el rango que el propio navegador acepta
+    // para el zoom de pestaña (25%–500%)
+    return Math.min(500, Math.max(25, n));
   }
 
+  // la escala se aplica al CONTENIDO (#mf-gui-shell con zoom + tamaño
+  // compensado), NO al panel: el panel lleva transform inline por el drag /
+  // centerPanel (translate(-50%,-50%)) y pisaba el scale; así el panel
+  // siempre llena la pantalla y la escala solo agranda/achica lo de dentro.
+  // Nada de zoom de pestaña (chrome.tabs.setZoom hacía saltar el bubble
+  // nativo "68% − + Restablecer").
   function applyPanelScale() {
-    const s = clampPanelScale(settings.panelScale);
-    if (!settings.pageZoomEnabled) return;
-    try {
-      chrome?.runtime?.sendMessage?.({ type: 'mfSetPageZoom', zoom: s / 100 }, () => {
-        void chrome.runtime.lastError;
-      });
-    } catch (_) {}
+    undoLegacyPageZoomOnce();
+    migrateLegacyPanelScaleOnce();
+    const shell = document.querySelector('#mf-gui #mf-gui-shell');
+    if (!shell) return;
+    const clear = () => {
+      shell.style.zoom = '';
+      shell.style.width = '';
+      shell.style.height = '';
+    };
+    if (!settings.pageZoomEnabled) { clear(); return; }
+    const s = clampPanelScale(settings.panelScale) / 100;
+    if (s === 1) { clear(); return; }
+    shell.style.zoom = String(s);
+    shell.style.width = `calc(100% / ${s})`;
+    shell.style.height = `calc(100% / ${s})`;
   }
+
+  // el panelScale viejo (68) existía para compensar el zoom de pestaña; con
+  // la escala CSS del panel el tamaño natural es 100%. migración una sola vez
+  function migrateLegacyPanelScaleOnce() {
+    if (migrateLegacyScaleDone) return;
+    migrateLegacyScaleDone = true;
+    try {
+      chrome?.storage?.local?.get?.(['mfPanelScale100Done'], (res) => {
+        if (chrome.runtime.lastError || res?.mfPanelScale100Done) return;
+        try { chrome?.storage?.local?.set?.({ mfPanelScale100Done: true }); } catch (_) {}
+        if (Number(settings.panelScale) === 68) {
+          settings.panelScale = 100;
+          guiSettings.panelScale = 100;
+          saveSettings(true);
+        }
+      });
+    } catch (_) { migrateLegacyScaleDone = false; }
+  }
+  let migrateLegacyScaleDone = false;
+
+  // migración: devolver el zoom de la pestaña a 100% una sola vez, por si el
+  // client de antes lo había dejado al 68% en el origen
+  function undoLegacyPageZoomOnce() {
+    if (undoLegacyZoomDone) return;
+    undoLegacyZoomDone = true;
+    try {
+      chrome?.storage?.local?.get?.(['mfLegacyZoomResetDone'], (res) => {
+        if (chrome.runtime.lastError || res?.mfLegacyZoomResetDone) return;
+        try {
+          chrome?.runtime?.sendMessage?.({ type: 'mfSetPageZoom', zoom: 1 }, () => {
+            void chrome.runtime.lastError;
+          });
+        } catch (_) {}
+        try { chrome?.storage?.local?.set?.({ mfLegacyZoomResetDone: true }); } catch (_) {}
+      });
+    } catch (_) { undoLegacyZoomDone = false; }
+  }
+  let undoLegacyZoomDone = false;
 
   const TRANSLATIONS = globalThis.MINIFEATHER_TRANSLATIONS || { en: {} };
 
@@ -125748,6 +127461,21 @@ function normalize(entry) {
     if (document.getElementById('mf-gui-style')) return;
     const style = document.createElement('style');
     style.id = 'mf-gui-style';
+    // assets de identidad Pv para el skin (fuente pixel + fondo estrellado)
+    let pvSkinFont = '';
+    let pvSkinBackdrop = '';
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+        pvSkinFont = chrome.runtime.getURL('assets/ui/pv/Miniblox-Regular.otf');
+        pvSkinBackdrop = chrome.runtime.getURL('assets/ui/pv/default-DKNlYibk.png');
+      } else {
+        pvSkinFont = 'https://pixelvortex3241.netlify.app/assets/Miniblox-Regular-Lz-C8nWS.otf';
+        pvSkinBackdrop = 'https://pixelvortex3241.netlify.app/assets/default-DKNlYibk.png';
+      }
+    } catch (_) {
+      pvSkinFont = 'https://pixelvortex3241.netlify.app/assets/Miniblox-Regular-Lz-C8nWS.otf';
+      pvSkinBackdrop = 'https://pixelvortex3241.netlify.app/assets/default-DKNlYibk.png';
+    }
     style.textContent = `
       #mf-gui-overlay {
         position:fixed;
@@ -125771,8 +127499,8 @@ function normalize(entry) {
         top:50%;
         left:50%;
         transform:translate(-50%,-50%);
-        width:min(1120px, calc(100vw - 24px));
-        height:min(700px, calc(100vh - 24px));
+        width:calc(100vw - 96px);
+        height:calc(100vh - 48px);
         background:var(--mf-bg);
         border:1px solid var(--mf-border);
         border-radius:22px;
@@ -126721,8 +128449,8 @@ function normalize(entry) {
       }
       @media (max-width: 820px) {
         #mf-gui {
-          width:calc(100vw - 16px);
-          height:calc(100vh - 16px);
+          width:calc(100vw - 96px);
+          height:calc(100vh - 48px);
           transform:translate(-50%,-50%) scale(1);
         }
         #mf-gui-shell {
@@ -126816,13 +128544,13 @@ function normalize(entry) {
       #mf-gui {
         --mf-ui-accent:#ef3b3b;
         --mf-ui-panel:#0e1115;
-        width:min(1122px, calc(100vw - 28px));
-        height:min(694px, calc(100vh - 28px));
+        width:calc(100vw - 96px);
+        height:calc(100vh - 48px);
         top:50%;
         left:50%;
         transform:translate(-50%,-50%);
         border:0;
-        border-radius:6px;
+        border-radius:0;
         background:var(--mf-ui-panel);
         box-shadow:0 28px 80px rgba(0,0,0,.72);
         overflow:hidden;
@@ -127045,6 +128773,190 @@ function normalize(entry) {
       .mf-toggle:has(.mf-experimental-level) .mf-switch-hidden { z-index:2; }
       @media (max-width:1100px) { .mf-toggle-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
       @media (max-width:780px) { .mf-toggle-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+      /* ===== sodium-style layout: última capa, gana la cascada ===== */
+      #mf-gui-shell { display:flex !important; flex-direction:row !important; align-items:stretch !important; gap:0 !important; }
+      #mf-gui-sidebar { width:208px; flex:0 0 208px; display:flex; flex-direction:column; gap:2px; padding:12px 8px 8px; background:#0c0f13; border-right:1px solid #23282e; overflow-y:auto; }
+      .sod-brand { display:flex; align-items:center; gap:9px; padding:2px 10px 12px; font-size:14px; font-weight:800; color:#f2f4f7; letter-spacing:.2px; }
+      .sod-brand-icon, .sod-nav-icon { width:18px; height:18px; display:inline-flex; flex:0 0 auto; color:#8b929b; }
+      .sod-brand-icon svg, .sod-nav-icon svg, .sod-brand-icon img, .sod-nav-icon img { width:100%; height:100%; image-rendering:pixelated; }
+      .sod-nav { display:flex; flex-direction:column; gap:2px; }
+      .sod-nav-item { display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:#a8afb7; font:inherit; font-size:13px; font-weight:600; text-align:left; cursor:pointer; }
+      .sod-nav-item:hover { background:#161b21; color:#e9ecf0; }
+      .sod-nav-item.active { background:var(--mf-ui-accent,#ef3b3b); color:#fff; }
+      .sod-nav-item.active .sod-nav-icon { color:#fff; }
+      .sod-nav-foot { margin-top:auto; padding:10px; font-size:10px; color:#565d66; }
+      #mf-gui-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+      #mf-gui-topbar { position:static !important; display:flex !important; align-items:center !important; gap:10px !important; padding:12px 16px !important; background:rgba(5,6,10,.72) !important; -webkit-backdrop-filter:blur(4px) !important; backdrop-filter:blur(4px) !important; border-bottom:3px solid #000 !important; }
+      #mf-gui-page-title { position:static !important; margin:0 auto 0 0 !important; font-size:17px !important; font-weight:800 !important; color:#f2f4f7 !important; }
+      #mf-gui-search { width:min(300px,36vw) !important; height:32px !important; margin:0 !important; }
+      #mf-gui-topbar .mf-feather-close { position:static !important; right:auto !important; }
+      .sod-icon-btn { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border:1px solid #2b3138; border-radius:7px; background:#12161b; color:#a8afb7; cursor:pointer; font:inherit; font-size:15px; font-weight:700; }
+      .sod-icon-btn:hover { color:#fff; border-color:#3a424b; background:#181d23; }
+      .sod-icon-btn svg { width:15px; height:15px; }
+      #mf-gui-content { padding:12px 16px 16px; }
+      /* contenido en columna centrada legible (el panel ahora es full-viewport) */
+      #mf-gui-page { max-width:1500px; margin:0 auto; width:100%; }
+      #mf-feather-filterbar { max-width:1500px; margin:0 auto; width:100%; }
+      #mf-feather-filterbar { background:transparent !important; border:0 !important; padding:0 0 10px !important; }
+      /* módulos en rectángulos individuales: grid auto-ajustable, varios por hilera */
+      .mf-toggle-grid, .mf-feather-module-grid {
+        display:grid !important;
+        grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)) !important;
+        gap:10px !important;
+      }
+      .mf-toggle { display:flex !important; flex-direction:row !important; align-items:center !important; gap:8px !important; width:100% !important; min-height:68px !important; padding:16px 18px !important; border:1px solid transparent !important; border-radius:0 !important; background:transparent !important; box-shadow:none !important; }
+      .mf-toggle:hover { border-color:#2c323a !important; background:#14181e !important; }
+      .mf-toggle:has(.mf-switch-hidden:checked) { border-color:#2c333c !important; background:#12161c !important; }
+      .mf-toggle .mf-feature-icon { display:flex !important; flex:0 0 auto; width:34px !important; height:34px !important; align-items:center !important; justify-content:center !important; }
+      .mf-toggle .mf-feature-icon img, .mf-toggle .mf-feature-icon svg { width:100% !important; height:100% !important; image-rendering:pixelated; }
+      .mf-toggle-copy { flex:1 1 auto !important; display:flex !important; flex-direction:row !important; align-items:baseline !important; justify-content:flex-start !important; gap:8px !important; text-align:left !important; }
+      .mf-toggle-copy strong { font-size:19px !important; color:#eef1f4 !important; white-space:nowrap !important; max-width:none !important; }
+      .mf-toggle-copy span { display:block !important; font-size:14.5px !important; color:#8b929b !important; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:none !important; }
+      .mf-toggle .mf-feature-favorite, .mf-toggle .mf-feature-settings { position:static !important; opacity:0; transition:opacity .12s ease; }
+      .mf-toggle:hover .mf-feature-favorite, .mf-toggle:hover .mf-feature-settings, .mf-toggle .mf-feature-favorite.active { opacity:.85; }
+      .mf-toggle .mf-feature-state { position:static !important; left:auto !important; right:auto !important; top:auto !important; bottom:auto !important; width:auto !important; padding:4px 12px !important; border-radius:999px !important; font-size:13px !important; font-weight:800 !important; }
+      .mf-toggle .mf-experimental-level { position:static !important; left:auto !important; bottom:auto !important; }
+      .mf-toggle:has(.mf-experimental-level) .mf-feature-state { left:auto !important; }
+      .mf-card { border-radius:10px !important; padding:16px 18px !important; }
+      .mf-card-title { font-size:18px !important; margin-bottom:5px !important; }
+      .mf-page-stack { gap:8px !important; }
+      .mf-new-badge { display:none !important; }
+      @media (max-width:900px) { #mf-gui-sidebar { width:60px; flex-basis:60px; } .sod-nav-label, .sod-brand > span:last-child, .sod-nav-foot { display:none; } .sod-brand { padding:2px 4px 12px; } .sod-nav-item { justify-content:center; padding:9px 4px; } }
+
+      /* ===== skin Pv: identidad pixel de miniblox/pv (última capa) ===== */
+      @font-face { font-family:'MFPixel'; src:url('${pvSkinFont}') format('opentype'); font-display:swap; }
+      #mf-gui {
+        background:
+          linear-gradient(rgba(6,7,12,.88), rgba(6,7,12,.93)),
+          url('${pvSkinBackdrop}') center center / cover no-repeat,
+          #06070c;
+        border:3px solid #000;
+      }
+      /* tipografía pixel en títulos, botones y navegación */
+      #mf-gui-page-title, #mf-gui-page h1, .mf-card-title,
+      #mf-gui .mf-btn, #mf-gui button, #mf-gui select,
+      #mf-gui-sidebar .sod-nav-item, #mf-gui-sidebar .sod-brand, #mf-gui-sidebar .sod-nav-foot,
+      #mf-gui input[type="text"], #mf-gui input[type="search"], #mf-gui .mf-input,
+      #mf-gui .mf-feature-state, #mf-gui .mf-feather-category, #mf-gui .mf-feather-tool {
+        font-family:'MFPixel','Faithful','Inter',sans-serif;
+        letter-spacing:.08em;
+        text-shadow:.08em .08em #222;
+      }
+      #mf-gui-page-title { text-transform:uppercase; }
+      /* botones y controles con la receta Pv: acrílico + borde negro 3px */
+      #mf-gui .mf-btn, #mf-gui button, #mf-gui .sod-icon-btn {
+        background:rgba(0,0,0,.4);
+        background-blend-mode:exclusion;
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border:3px solid #000; border-radius:0;
+      }
+      #mf-gui .mf-btn:hover:not(:disabled), #mf-gui button:hover:not(:disabled) {
+        background:rgba(84,84,84,.6); border-color:#000;
+      }
+      /* filas y cards: acrílico, bordes negros rectos */
+      #mf-gui .mf-card {
+        background:rgba(0,0,0,.45);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border:3px solid #000; border-radius:0;
+      }
+      #mf-gui .mf-toggle {
+        background:rgba(0,0,0,.35);
+        border:3px solid rgba(0,0,0,.85); border-radius:0;
+      }
+      #mf-gui .mf-toggle:hover { background:rgba(84,84,84,.45); border-color:#000; }
+      #mf-gui .mf-toggle:has(.mf-switch-hidden:checked) { background:rgba(22,28,22,.55); border-color:#000; }
+      #mf-gui .mf-feature-state { border:2px solid #000; border-radius:0; }
+      /* sidebar y topbar acrílicos */
+      #mf-gui-sidebar {
+        background:rgba(5,6,10,.78);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border-right:3px solid #000;
+      }
+      #mf-gui .sod-nav-item { border-radius:0; border:2px solid transparent; }
+      #mf-gui .sod-nav-item.active { border-color:#000; }
+      #mf-gui .sod-nav-item:hover:not(.active) { background:rgba(84,84,84,.4); }
+      #mf-gui-topbar {
+        background:rgba(5,6,10,.72);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border-bottom:3px solid #000;
+      }
+      #mf-gui .mf-input, #mf-gui-search {
+        background:rgba(0,0,0,.4); border:3px solid #000; border-radius:0;
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+      }
+      /* botones micro: borde 2px para no verse gordos */
+      #mf-gui .mf-feature-settings, #mf-gui .mf-feature-favorite, #mf-gui .sod-icon-btn { border-width:2px; }
+      /* scrollbar cuadrado a juego */
+      #mf-gui ::-webkit-scrollbar { width:10px; }
+      #mf-gui ::-webkit-scrollbar-thumb { background:#3a3f46; border:2px solid #000; }
+      #mf-gui ::-webkit-scrollbar-track { background:rgba(0,0,0,.35); }
+      /* el bloque Feather fija height:178px + icono 73px + columna centrada
+         en los tiles del grid: se neutraliza para que sean rectángulos
+         compactos de una fila (el height:178px ganaba a cualquier min-height) */
+      /* tiles VERTICALES: icono ARRIBA, texto abajo — todo grande */
+      #mf-gui .mf-toggle-grid .mf-toggle, #mf-gui .mf-feather-module-grid .mf-toggle {
+        height:auto !important;
+        min-height:210px !important;
+        padding:18px 14px 14px !important;
+        flex-direction:column !important;
+        align-items:center !important;
+        justify-content:flex-start !important;
+        text-align:center !important;
+        gap:10px !important;
+        position:relative !important;
+        border-radius:0 !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-icon, #mf-gui .mf-feather-module-grid .mf-feature-icon {
+        width:64px !important; height:64px !important;
+        margin-bottom:2px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy, #mf-gui .mf-feather-module-grid .mf-toggle-copy {
+        flex:1 1 auto !important;
+        flex-direction:column !important; align-items:center !important;
+        justify-content:flex-start !important; text-align:center !important; gap:6px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy strong, #mf-gui .mf-feather-module-grid .mf-toggle-copy strong {
+        font-size:22px !important; white-space:normal !important; text-align:center !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy span, #mf-gui .mf-feather-module-grid .mf-toggle-copy span {
+        display:block !important; font-size:15.5px !important;
+        white-space:normal !important; text-overflow:clip !important;
+        overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+        text-align:center !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-state, #mf-gui .mf-feather-module-grid .mf-feature-state {
+        margin-top:2px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-favorite, #mf-gui .mf-feather-module-grid .mf-feature-favorite {
+        position:absolute !important; right:10px; top:10px;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-settings, #mf-gui .mf-feather-module-grid .mf-feature-settings {
+        position:absolute !important; left:10px; bottom:10px;
+      }
+      /* ===== navegación horizontal ABAJO (dock) ===== */
+      #mf-gui-shell { flex-direction:column !important; }
+      #mf-gui-main { order:0; }
+      #mf-gui-sidebar {
+        order:1;
+        width:100% !important;
+        flex:0 0 auto !important;
+        flex-direction:row !important;
+        align-items:center !important;
+        gap:8px !important;
+        padding:8px 12px !important;
+        border-right:0 !important;
+        border-top:3px solid #000 !important;
+        overflow-x:auto; overflow-y:hidden;
+      }
+      .sod-brand { padding:0 12px 0 4px; }
+      .sod-nav { flex-direction:row !important; align-items:center; gap:4px; overflow-x:auto; }
+      .sod-nav-item { padding:7px 12px !important; white-space:nowrap; }
+      .sod-nav-foot { margin:0 0 0 auto; padding:0 10px; }
+      @media (max-width:900px) {
+        #mf-gui-sidebar { width:100% !important; flex-basis:auto !important; }
+        .sod-nav-label, .sod-brand > span:last-child { display:inline !important; }
+        .sod-nav-item { padding:7px 10px !important; }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -127066,21 +128978,20 @@ function normalize(entry) {
       { page: 'render', key: 'titanTiny', title: t('titanTiny'), desc: t('titanTinyDesc'), tags: [] },
       { page: 'render', key: 'betterPlayerLayers', title: t('betterPlayerLayers'), desc: t('betterPlayerLayersDesc'), tags: [] },
       { page: 'render', key: 'firstPerson', title: t('firstPerson'), desc: t('firstPersonDesc'), tags: ['new'] },
-      { page: 'render', key: 'experimentalBetterAnimationCape', title: t('experimentalBetterAnimationCapeTitle'), desc: t('experimentalBetterAnimationCapeDesc'), tags: [] },
+      { page: 'render', key: 'experimentalBetterAnimationCape', title: t('experimentalBetterAnimationCapeTitle'), desc: t('experimentalBetterAnimationCapeDesc'), tags: [], exp: true },
       { page: 'render', key: 'healthNameTags', title: t('healthNameTags'), desc: t('healthNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'distanceNameTags', title: t('distanceNameTags'), desc: t('distanceNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'damageParticles', title: t('damageParticles'), desc: t('damageParticlesDesc'), tags: ['pvp'] },
       { page: 'render', key: 'waterSplash', title: t('waterSplash'), desc: t('waterSplashDesc'), tags: ['new'] },
       { page: 'render', key: 'shineAmbience', title: t('shineAmbience'), desc: t('shineAmbienceDesc'), tags: ['new'] },
-      { page: 'render', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [] },
-      { page: 'render', key: 'patPat', title: t('patPat'), desc: t('patPatDesc'), tags: [] },
-      { page: 'render', key: 'duckMobs', title: t('duckMobs'), desc: t('duckMobsDesc'), tags: ['new'] },
+      { page: 'render', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [], exp: true },
       { page: 'render', key: 'critterSkins', title: 'critter variants (cats/wolves)', desc: 'wolf variant textures (persistent per entity) + pack cat models', tags: ['new'] },
       { page: 'render', key: 'crittersMobs', title: t('crittersMobs'), desc: t('crittersMobsDesc'), tags: ['new'] },
       { page: 'render', key: 'allayPets', title: t('allayPets'), desc: t('allayPetsDesc'), tags: ['new'] },
       { page: 'render', key: 'itemPhysics', title: t('itemPhysics'), desc: t('itemPhysicsDesc'), tags: [] },
       { page: 'render', key: 'noWeather', title: t('noWeather'), desc: t('noWeatherDesc'), tags: [] },
       { page: 'render', key: 'fullBright', title: t('fullBright'), desc: t('fullBrightDesc'), tags: [] },
+      { page: 'render', key: 'fpsTurbo', title: t('fpsTurbo'), desc: t('fpsTurboDesc'), tags: ['new'] },
       { page: 'render', key: 'vanillaAnimations', title: t('vanillaAnimations'), desc: t('vanillaAnimationsDesc'), tags: [] },
       { page: 'render', key: 'handSway', title: t('handSway'), desc: t('handSwayDesc'), tags: [] },
       { page: 'render', key: 'playerAnims', title: t('playerAnims'), desc: t('playerAnimsDesc'), tags: ['new'] },
@@ -127093,7 +129004,7 @@ function normalize(entry) {
       { page: 'shaders', key: 'customShader', title: t('navShaders'), desc: t('shadersDesc'), tags: [] },
       { page: 'shaders', key: 'antiTear', title: 'anti-tear (vanilla fix)', desc: 'clamps miniblox motion blur + temporal god rays so frames never ghost', tags: ['new'] },
       { page: 'shaders', key: 'deferredPipeline', title: 'deferred pipeline (iterationt)', desc: 'bloom + AgX faithful to Tahnass\'s IterationT pack', tags: ['new'] },
-      { page: 'shaders', key: 'waterStyle', title: 'water style', desc: 'agua clara con tinte verdoso: opacidad y fuerza del tinte ajustables', tags: ['new'] },
+      { page: 'shaders', key: 'waterStyle', title: 'water style', desc: 'agua translúcida con oleaje real, cáusticas y destello del sol; opacidad y tinte ajustables', tags: ['new'] },
       { page: 'shaders', key: 'rainbow', title: 'arcoiris procedural', desc: 'arco anclado al anti-sol con espectro, secundario y banda de Alexander', tags: ['new'] },
       { page: 'shaders', key: 'kotoSky', title: 'koto sky', desc: 'cielo nocturno real con vía láctea (pack "nighttime sky" de koto): aparece al anochecer y se apaga con lluvia', tags: ['new'] },
       { page: 'movement', key: 'autoSprint', title: t('autoSprint'), desc: t('autoSprintDesc'), tags: ['pvp'] },
@@ -127101,8 +129012,6 @@ function normalize(entry) {
       { page: 'movement', key: 'antiAfk', title: t('antiAfk'), desc: t('antiAfkDesc'), tags: [] },
       { page: 'world', key: 'autoRespawn', title: t('autoRespawn'), desc: t('autoRespawnDesc'), tags: ['pvp'] },
       { page: 'world', key: 'autoReconnect', title: t('autoReconnect'), desc: t('autoReconnectDesc'), tags: ['pvp'] },
-      { page: 'world', key: 'idlePlayerBot', title: t('idlePlayerBot'), desc: t('idlePlayerBotDesc'), tags: ['new'] },
-      { page: 'world', key: 'rhythmParkour', title: t('rhythmParkour'), desc: t('rhythmParkourDescShort'), tags: ['new'] },
       { page: 'chat', key: 'chatVideos', title: t('chatVideos'), desc: t('chatVideosDesc'), tags: [] },
       { page: 'chat', key: 'chatLinks', title: t('chatLinks'), desc: t('chatLinksDesc'), tags: [] },
       { page: 'chat', key: 'chatMemes', title: t('chatMemes'), desc: t('chatMemesDesc'), tags: [] },
@@ -127176,7 +129085,9 @@ function normalize(entry) {
   const PIXEL_ICON_ALIAS_VERSION = 1;
   const MF_PIXEL_ICON_ALIASES = {
     roundMinimap: 'world',
-    rainbow: 'shaders'
+    rainbow: 'shaders',
+    fpsTurbo: 'fpsCounter',
+    pvTitle: 'menuHub'
   };
   const MF_PIXEL_ICON_NAMES = Object.freeze([
     'home', 'grid', 'close', 'search', 'heart', 'settings',
@@ -127277,50 +129188,50 @@ function normalize(entry) {
   function getPanelTemplate() {
     return `
       <div id="mf-gui-shell">
-        <div id="mf-gui-topbar">
-          <div class="mf-feather-nav-main">
-            <button class="mf-feather-main-tab ${activePage === 'dashboard' && !searchQuery ? 'active' : ''}" data-page="dashboard">
-              <span class="mf-feather-grid-icon">${iconSvg('grid')}</span>
-              <span>${t('modMenu')}</span>
-            </button>
-            <div class="mf-feather-icon-tabs">
-              ${NAV_ITEMS.filter(item => item.id !== 'dashboard').map(item => `
-                <button class="mf-feather-icon-tab ${activePage === item.id && !searchQuery ? 'active' : ''}" data-page="${item.id}" title="${t(item.labelKey)}">
-                  <span class="mf-feather-tab-icon">${iconSvg(item.id)}</span>
-                </button>
-              `).join('')}
-            </div>
+        <aside id="mf-gui-sidebar">
+          <div class="sod-brand"><span class="sod-brand-icon">${iconSvg('home')}</span><span>MiniFeather</span></div>
+          <nav class="sod-nav">
+            ${NAV_ITEMS.map(item => `
+              <button class="sod-nav-item ${activePage === item.id && !searchQuery ? 'active' : ''}" data-page="${item.id}" title="${t(item.labelKey)}">
+                <span class="sod-nav-icon">${iconSvg(item.id === 'dashboard' ? 'grid' : item.id)}</span>
+                <span class="sod-nav-label">${t(item.labelKey)}</span>
+              </button>
+            `).join('')}
+          </nav>
+          <div class="sod-nav-foot">MiniFeather v${MODULE_VERSION}</div>
+        </aside>
+        <div id="mf-gui-main">
+          <div id="mf-gui-topbar">
+            <h2 id="mf-gui-page-title" aria-hidden="true"></h2>
+            <span id="mf-active-count" class="mf-active-count" aria-live="polite"></span>
+            <button id="mf-gui-help" class="sod-icon-btn" title="primeros pasos (｡•̀ᴗ-)✧">?</button>
+            <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
+            <button id="mf-gui-close" class="sod-icon-btn mf-feather-close" title="${t('close')}">${iconSvg('close')}</button>
           </div>
-          <h2 id="mf-gui-page-title" aria-hidden="true"></h2>
-          <button id="mf-gui-help" class="mf-feather-close" title="primeros pasos (｡•̀ᴗ-)✧" style="right:52px;color:#b79bff;border-color:rgba(183,155,255,.45);font-size:20px;font-weight:700">?</button>
-          <button id="mf-gui-close" class="mf-feather-close" title="${t('close')}">${iconSvg('close')}</button>
-        </div>
 
-        <div id="mf-gui-content">
-          <div id="mf-feather-filterbar">
-            <div class="mf-feather-categories">
-              <button class="mf-feather-category ${activeCategory === 'all' ? 'active' : ''}" data-category="all">${t('filterAll')}</button>
-              <button class="mf-feather-category ${activeCategory === 'new' ? 'active' : ''}" data-category="new">${t('filterNew')}</button>
-              <button class="mf-feather-category ${activeCategory === 'hud' ? 'active' : ''}" data-category="hud">${t('filterHud')}</button>
-              <button class="mf-feather-category ${activeCategory === 'pvp' ? 'active' : ''}" data-category="pvp">${t('filterPvp')}</button>
+          <div id="mf-gui-content">
+            <div id="mf-feather-filterbar">
+              <div class="mf-feather-categories">
+                <button class="mf-feather-category ${activeCategory === 'all' ? 'active' : ''}" data-category="all">${t('filterAll')}</button>
+                <button class="mf-feather-category ${activeCategory === 'new' ? 'active' : ''}" data-category="new">${t('filterNew')}</button>
+                <button class="mf-feather-category ${activeCategory === 'hud' ? 'active' : ''}" data-category="hud">${t('filterHud')}</button>
+                <button class="mf-feather-category ${activeCategory === 'pvp' ? 'active' : ''}" data-category="pvp">${t('filterPvp')}</button>
+              </div>
+              <div class="mf-feather-tools">
+                <button class="mf-feather-tool ${favoritesOnly ? 'active' : ''}" type="button" data-mf-favorites title="${t('favorites')}">${iconSvg('heart')}</button>
+              </div>
             </div>
-            <div class="mf-feather-tools">
-              <span id="mf-active-count" class="mf-active-count" aria-live="polite"></span>
-              <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
-              <button class="mf-feather-tool ${favoritesOnly ? 'active' : ''}" type="button" data-mf-favorites title="${t('favorites')}">${iconSvg('heart')}</button>
-              <button class="mf-feather-tool" type="button" title="${t('grid')}">${iconSvg('grid')}</button>
-            </div>
+            ${isHalloweenAvailable() ? `<div class="mf-halloween-ribbon" aria-hidden="true">
+              <img class="mf-halloween-ribbon-pumpkin" src="${chrome.runtime.getURL('assets/ui/halloween/pumpkin.svg')}" alt="">
+              <div class="mf-halloween-ribbon-copy"><span>${t('halloweenRibbon')}</span><strong>${t('halloweenTitle')}</strong></div>
+              <div class="mf-halloween-ribbon-art">
+                <img class="mf-halloween-ribbon-bat" src="${chrome.runtime.getURL('assets/ui/halloween/bat.svg')}" alt="">
+                <img class="mf-halloween-ribbon-ghost" src="${chrome.runtime.getURL('assets/ui/halloween/ghost.svg')}" alt="">
+                <img class="mf-halloween-ribbon-lantern" src="${chrome.runtime.getURL('assets/ui/halloween/lantern.svg')}" alt="">
+              </div>
+            </div>` : ''}
+            <div id="mf-gui-page"></div>
           </div>
-          ${isHalloweenAvailable() ? `<div class="mf-halloween-ribbon" aria-hidden="true">
-            <img class="mf-halloween-ribbon-pumpkin" src="${chrome.runtime.getURL('assets/ui/halloween/pumpkin.svg')}" alt="">
-            <div class="mf-halloween-ribbon-copy"><span>${t('halloweenRibbon')}</span><strong>${t('halloweenTitle')}</strong></div>
-            <div class="mf-halloween-ribbon-art">
-              <img class="mf-halloween-ribbon-bat" src="${chrome.runtime.getURL('assets/ui/halloween/bat.svg')}" alt="">
-              <img class="mf-halloween-ribbon-ghost" src="${chrome.runtime.getURL('assets/ui/halloween/ghost.svg')}" alt="">
-              <img class="mf-halloween-ribbon-lantern" src="${chrome.runtime.getURL('assets/ui/halloween/lantern.svg')}" alt="">
-            </div>
-          </div>` : ''}
-          <div id="mf-gui-page"></div>
         </div>
       </div>
     `;
@@ -127364,6 +129275,7 @@ function normalize(entry) {
     fps: 'fpsCounter', fpscounter: 'fpsCounter',
     gui: 'guiPatch', guipatch: 'guiPatch',
     menuhub: 'menuHub', hub: 'menuHub', menuhome: 'menuHub', iniciohub: 'menuHub',
+    pvtitle: 'pvTitle', pv: 'pvTitle', pvmenu: 'pvTitle', pvhub: 'pvTitle', pantalla: 'pvTitle',
     panel: 'panel', menu: 'panel', clientmenu: 'panel', panelmenu: 'panel',
     freelook: 'freelook',
     freecam: 'freecam', freecamera: 'freecam',
@@ -127373,6 +129285,7 @@ function normalize(entry) {
     keys: 'keystrokes', keystrokes: 'keystrokes',
     noweather: 'noWeather', weather: 'noWeather',
     fullbright: 'fullBright', bright: 'fullBright', brightness: 'fullBright',
+    fpsturbo: 'fpsTurbo', turbo: 'fpsTurbo', turbofps: 'fpsTurbo',
     leafwind: 'leafWind', leaves: 'leafWind', foliage: 'leafWind',
     pat: 'patPat', patpat: 'patPat',
     ping: 'pingCounter', pingcounter: 'pingCounter',
@@ -127396,11 +129309,12 @@ function normalize(entry) {
     distanceNameTags: 'distanceNameTags', fpsCounter: 'fpsCounter', freelook: 'freelook', freecam: 'freecam',
     guiPatch: 'guiPatch', handSway: 'handSway', betterPlayerLayers: 'betterPlayerLayers', firstPerson: 'firstPerson',
     healthNameTags: 'healthNameTags', blockHighlight: 'blockHighlight', itemPhysics: 'itemPhysics',
-    keystrokes: 'keystrokes', noWeather: 'noWeather', fullBright: 'fullBright', leafWind: 'leafWind', patPat: 'patPat', duckMobs: 'duckMobs', crittersMobs: 'crittersMobs', allayPets: 'allayPets',
+    keystrokes: 'keystrokes', noWeather: 'noWeather', fullBright: 'fullBright', fpsTurbo: 'fpsTurbo', leafWind: 'leafWind', patPat: 'patPat', duckMobs: 'duckMobs', crittersMobs: 'crittersMobs', allayPets: 'allayPets',
     horror: 'horror', terror: 'horror', spooky: 'horror', herobrine: 'horror', dweller: 'horror',
     headLag: 'headLag',
     freshAnims: 'freshAnims',
     menuHub: 'menuHub',
+    pvTitle: 'pvTitle',
     pingCounter: 'pingCounter', titanTiny: 'titanTiny', vanillaAnimations: 'vanillaAnimations',
     waypoints: 'waypoints', zoom: 'zoom'
   });
@@ -127566,7 +129480,7 @@ function normalize(entry) {
       const key = resolveCommandModule(args[0]);
       if (!key) {
         push(t('commandToggleUsage'), 'error');
-      } else if (key.startsWith('experimental') && experimentalTierOk !== true) {
+      } else if (expGated(key) && experimentalTierOk !== true) {
         push(t('experimentalLockedToast'), 'error');
         respondClientCommand(requestId, response);
         return;
@@ -128020,6 +129934,29 @@ function normalize(entry) {
     }));
   }
 
+  function sendFpsTurboConfig(enabled = settings.fpsTurbo) {
+    document.dispatchEvent(new CustomEvent('minifeather:fpsturbo-config', {
+      detail: JSON.stringify({ enabled: !!enabled })
+    }));
+  }
+
+  function initFpsTurboModule() {
+    registerModule('fpsTurbo', () => createLifecycle({
+      enable() {
+        sendFpsTurboConfig(true);
+      },
+      disable() {
+        sendFpsTurboConfig(false);
+      },
+      refresh() {
+        sendFpsTurboConfig(MODULES.get('fpsTurbo')?.enabled === true);
+      },
+      destroy() {
+        sendFpsTurboConfig(false);
+      }
+    }));
+  }
+
   function sendFullBrightConfig(enabled = settings.fullBright) {
     const value = Number(settings.fullBrightFloor);
     const floor = Number.isFinite(value) ? Math.max(0, Math.min(0.35, value)) : 0.16;
@@ -128316,6 +130253,29 @@ function normalize(entry) {
     }));
   }
 
+  function sendPvTitleConfig(enabled = settings.pvTitle) {
+    document.dispatchEvent(new CustomEvent('minifeather:pvtitle-config', {
+      detail: JSON.stringify({ enabled: !!enabled })
+    }));
+  }
+
+  function initPvTitleModule() {
+    registerModule('pvTitle', () => createLifecycle({
+      enable() {
+        sendPvTitleConfig(true);
+      },
+      disable() {
+        sendPvTitleConfig(false);
+      },
+      refresh() {
+        sendPvTitleConfig(MODULES.get('pvTitle')?.enabled === true);
+      },
+      destroy() {
+        sendPvTitleConfig(false);
+      }
+    }));
+  }
+
   function sendFreshAnimsConfig(enabled = settings.freshAnims) {
     document.dispatchEvent(new CustomEvent('minifeather:freshanims-config', {
       detail: JSON.stringify({ enabled: !!enabled })
@@ -128573,9 +130533,9 @@ function normalize(entry) {
     document.dispatchEvent(new CustomEvent('minifeather:waterstyle-config', {
       detail: JSON.stringify({
         enabled: !!enabled,
-        alpha: Number(settings.waterStyleAlpha ?? 0.12),
+        alpha: Number(settings.waterStyleAlpha ?? 0.72),
         tintMix: Number(settings.waterStyleTintMix ?? 0.85),
-        waveScale: Number(settings.waterStyleWaveScale ?? 2.0),
+        waveScale: Number(settings.waterStyleWaveScale ?? 1.25),
         acrylic: Number(settings.waterStyleAcrylic ?? 0.55),
         caustics: Number(settings.waterStyleCaustics ?? 0.8),
         still: Number(settings.waterStyleStill ?? 0.0)
@@ -130872,7 +132832,7 @@ function normalize(entry) {
   }
 
   function renderFavoritesPage() {
-    const modules = getModuleIndex().filter(entry => favoriteModules.has(entry.key));
+    const modules = getModuleIndex().filter(entry => favoriteModules.has(entry.key) && expAllowed(entry.key));
     if (!modules.length) {
       return `
         <div class="mf-card" style="padding:34px;text-align:center;">
@@ -130970,6 +132930,7 @@ function normalize(entry) {
       const seen = new Set();
     const entries = [];
     for (const item of getModuleIndex()) {
+      if (!expAllowed(item.key)) continue;
       if (seen.has(item.key)) continue;
       seen.add(item.key);
       entries.push(item);
@@ -131177,6 +133138,7 @@ function normalize(entry) {
       if (input) { input.checked = !input.checked; input.dispatchEvent(new Event('change', { bubbles:true })); }
       else {
         const next = !settings[key];
+        if (next && expGated(key) && experimentalTierOk !== true) return;
         if (next && !(await requestModuleRiskAcceptance(key))) return;
         settings[key] = next; guiSettings[key] = settings[key]; saveSettings(true); applyGuiSettings();
         renderCurrentPageContent();
@@ -131240,7 +133202,7 @@ function normalize(entry) {
 
   function renderDashboardPage() {
     const profileCard = renderPerformanceProfileCard();
-    let modules = getModuleIndex();
+    let modules = getModuleIndex().filter(entry => expAllowed(entry.key));
     if (activeCategory !== 'all') {
       modules = modules.filter(entry => (entry.tags || []).includes(activeCategory));
     }
@@ -131380,16 +133342,6 @@ function normalize(entry) {
               t('distanceNameTagsDesc')
             )}
             ${renderToggle(
-              'patPat',
-              t('patPat'),
-              t('patPatDesc')
-            )}
-            ${renderToggle(
-              'duckMobs',
-              t('duckMobs'),
-              t('duckMobsDesc')
-            )}
-            ${renderToggle(
               'crittersMobs',
               t('crittersMobs'),
               t('crittersMobsDesc')
@@ -131415,6 +133367,11 @@ function normalize(entry) {
               t('fullBrightDesc')
             )}
             ${renderToggle(
+              'fpsTurbo',
+              t('fpsTurbo'),
+              t('fpsTurboDesc')
+            )}
+            ${renderToggle(
               'leafWind',
               t('leafWind'),
               t('leafWindDesc')
@@ -131429,34 +133386,6 @@ function normalize(entry) {
               t('shineAmbience'),
               t('shineAmbienceDesc')
             )}
-            ${renderToggle(
-              'horror',
-              t('horror'),
-              t('horrorDesc')
-            )}
-            <div class="mf-horror-opts" style="display:grid;gap:6px;margin:2px 0 10px;padding:10px;background:var(--mf-bg2,#161320);border:1px solid var(--mf-border,#2b2440);border-radius:8px">
-              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
-                <span>${t('horrorPreset')}</span>
-                <select id="mf-horror-preset" class="mf-input" style="width:100%">
-                  <option value="herobrine" ${settings.horrorPreset === 'herobrine' ? 'selected' : ''}>${t('horrorPresetHerobrine')}</option>
-                  <option value="broken" ${settings.horrorPreset === 'broken' ? 'selected' : ''}>${t('horrorPresetBroken')}</option>
-                  <option value="dweller" ${settings.horrorPreset === 'dweller' ? 'selected' : ''}>${t('horrorPresetDweller')}</option>
-                  <option value="weeping" ${settings.horrorPreset === 'weeping' ? 'selected' : ''}>${t('horrorPresetWeeping')}</option>
-                </select>
-              </label>
-              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
-                <span>${t('horrorIntensity')}</span>
-                <select id="mf-horror-intensity" class="mf-input" style="width:100%">
-                  <option value="chill" ${settings.horrorIntensity === 'chill' ? 'selected' : ''}>${t('horrorIntensityChill')}</option>
-                  <option value="normal" ${settings.horrorIntensity === 'normal' ? 'selected' : ''}>${t('horrorIntensityNormal')}</option>
-                  <option value="nightmare" ${settings.horrorIntensity === 'nightmare' ? 'selected' : ''}>${t('horrorIntensityNightmare')}</option>
-                </select>
-              </label>
-              <label style="display:flex;align-items:center;gap:8px;font-size:11px;opacity:.9;cursor:pointer">
-                <input type="checkbox" id="mf-horror-safe" ${settings.horrorSafeMode !== false ? 'checked' : ''}>
-                <span>${t('horrorSafeMode')}</span>
-              </label>
-            </div>
             ${experimentalTierOk ? renderToggle(
               'experimentalGrassFlowers',
               t('experimentalGrassFlowersTitle'),
@@ -131825,6 +133754,65 @@ function normalize(entry) {
             }).join('')}
           </div>
         </div>
+        <div class="mf-card">
+          <div class="mf-card-title">🧸 ${escapeHtml(t('expToysTitle'))}</div>
+          <div style="font-size:11px;color:#7c828a;margin-bottom:10px;line-height:1.5;">${escapeHtml(t('expToysDesc'))}</div>
+          <div class="mf-toggle-grid">
+            ${renderToggle(
+              'horror',
+              t('horror'),
+              t('horrorDesc')
+            )}
+            <div class="mf-horror-opts" style="display:grid;gap:6px;margin:2px 0 10px;padding:10px;background:var(--mf-bg2,#161320);border:1px solid var(--mf-border,#2b2440);border-radius:8px">
+              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
+                <span>${t('horrorPreset')}</span>
+                <select id="mf-horror-preset" class="mf-input" style="width:100%">
+                  <option value="herobrine" ${settings.horrorPreset === 'herobrine' ? 'selected' : ''}>${t('horrorPresetHerobrine')}</option>
+                  <option value="broken" ${settings.horrorPreset === 'broken' ? 'selected' : ''}>${t('horrorPresetBroken')}</option>
+                  <option value="dweller" ${settings.horrorPreset === 'dweller' ? 'selected' : ''}>${t('horrorPresetDweller')}</option>
+                  <option value="weeping" ${settings.horrorPreset === 'weeping' ? 'selected' : ''}>${t('horrorPresetWeeping')}</option>
+                </select>
+              </label>
+              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
+                <span>${t('horrorIntensity')}</span>
+                <select id="mf-horror-intensity" class="mf-input" style="width:100%">
+                  <option value="chill" ${settings.horrorIntensity === 'chill' ? 'selected' : ''}>${t('horrorIntensityChill')}</option>
+                  <option value="normal" ${settings.horrorIntensity === 'normal' ? 'selected' : ''}>${t('horrorIntensityNormal')}</option>
+                  <option value="nightmare" ${settings.horrorIntensity === 'nightmare' ? 'selected' : ''}>${t('horrorIntensityNightmare')}</option>
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:11px;opacity:.9;cursor:pointer">
+                <input type="checkbox" id="mf-horror-safe" ${settings.horrorSafeMode !== false ? 'checked' : ''}>
+                <span>${t('horrorSafeMode')}</span>
+              </label>
+            </div>
+            ${renderToggle(
+              'duckMobs',
+              t('duckMobs'),
+              t('duckMobsDesc')
+            )}
+            ${renderToggle(
+              'patPat',
+              t('patPat'),
+              t('patPatDesc')
+            )}
+            ${renderToggle(
+              'idlePlayerBot',
+              t('idlePlayerBot'),
+              t('idlePlayerBotDesc')
+            )}
+            ${renderToggle(
+              'rhythmParkour',
+              t('rhythmParkour'),
+              t('rhythmParkourDescShort')
+            )}
+            ${renderToggle(
+              'pvTitle',
+              t('pvTitle'),
+              t('pvTitleDesc')
+            )}
+          </div>
+        </div>
         ${renderRealisticPlayerControls()}
         ${renderRealisticCustomControls()}
         <div class="mf-card" id="mf-realistic-wetness-section">
@@ -131958,12 +133946,12 @@ function normalize(entry) {
           <div class="mf-card-title">Water Style</div>
           <div class="mf-muted" style="margin-bottom:8px;font-size:11px;">agua clara con tinte verdoso + olas y destello del sol siempre activos (la lava queda intacta). para REFLEJOS del mundo en el agua enciende &quot;water shaders&quot; en los gr&aacute;ficos del juego &mdash; el tinte los conserva</div>
           <div class="mf-toggle-grid">
-            ${renderToggle('waterStyle', 'water style', 'agua 100% transparente con tinte verdoso')}
+            ${renderToggle('waterStyle', 'water style', 'agua translúcida con oleaje real, cáusticas y destello del sol')}
           </div>
           <div class="mf-shader-strength" style="margin-bottom:10px;margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">opacidad</span>
-            <input id="mf-ws-alpha" type="range" min="0" max="0.9" step="0.02" value="${Number(settings.waterStyleAlpha ?? 0.12)}">
-            <span id="mf-ws-alpha-value">${Math.round(Number(settings.waterStyleAlpha ?? 0.12) * 100)}%</span>
+            <input id="mf-ws-alpha" type="range" min="0" max="0.9" step="0.02" value="${Number(settings.waterStyleAlpha ?? 0.72)}">
+            <span id="mf-ws-alpha-value">${Math.round(Number(settings.waterStyleAlpha ?? 0.72) * 100)}%</span>
           </div>
           <div class="mf-shader-strength">
             <span style="min-width:90px;font-size:12px;">tinte</span>
@@ -131972,8 +133960,8 @@ function normalize(entry) {
           </div>
           <div class="mf-shader-strength" style="margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">ondas</span>
-            <input id="mf-ws-wave" type="range" min="1" max="4" step="0.1" value="${Number(settings.waterStyleWaveScale ?? 2.0)}">
-            <span id="mf-ws-wave-value">${Number(settings.waterStyleWaveScale ?? 2.0).toFixed(1)}&times;</span>
+            <input id="mf-ws-wave" type="range" min="1" max="4" step="0.1" value="${Number(settings.waterStyleWaveScale ?? 1.25)}">
+            <span id="mf-ws-wave-value">${Number(settings.waterStyleWaveScale ?? 1.25).toFixed(1)}&times;</span>
           </div>
           <div class="mf-shader-strength" style="margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">acr&iacute;lico</span>
@@ -132730,7 +134718,7 @@ function normalize(entry) {
           <div class="mf-settings-row">
             <span class="mf-settings-label">${t('panelScale')}</span>
             <div style="display:flex;align-items:center;gap:8px;">
-              <input id="mf-panel-scale" type="range" min="50" max="120" step="1" value="${clampPanelScale(settings.panelScale)}" style="width:150px;">
+              <input id="mf-panel-scale" type="range" min="25" max="500" step="1" value="${clampPanelScale(settings.panelScale)}" style="width:150px;">
               <span id="mf-panel-scale-value" style="min-width:42px;font-variant-numeric:tabular-nums;color:var(--mf-sub);">${clampPanelScale(settings.panelScale)}%</span>
             </div>
           </div>
@@ -132846,7 +134834,7 @@ function normalize(entry) {
   function forceExperimentalOff() {
     let changed = false;
     for (const k of NSB_BOOLEAN_KEYS) {
-      if (k.startsWith('experimental') && settings[k]) {
+      if (expGated(k) && settings[k]) {
         settings[k] = false;
         guiSettings[k] = false;
         changed = true;
@@ -133097,7 +135085,8 @@ function normalize(entry) {
   function renderSearchResults(query) {
     const needle = query.trim().toLowerCase();
     const matches = getModuleIndex().filter(entry =>
-      entry.title.toLowerCase().includes(needle) || entry.desc.toLowerCase().includes(needle)
+      expAllowed(entry.key) &&
+      (entry.title.toLowerCase().includes(needle) || entry.desc.toLowerCase().includes(needle))
     );
     if (!matches.length) {
       return `<div class="mf-page-stack"><div class="mf-card"><div class="mf-muted">${t('searchNoResults')}</div></div></div>`;
@@ -133260,6 +135249,7 @@ function normalize(entry) {
       panel.id = 'mf-gui';
       document.body.appendChild(panel);
       renderGUI();
+      applyPanelScale();
     }
   }
 
@@ -133880,7 +135870,7 @@ function normalize(entry) {
       { kind: 'focus', sel: '#mf-gui-search', title: L.searchTitle, body: L.searchBody },
       { kind: 'click', sel: '.mf-feather-category[data-category="all"]', title: L.catTitle, body: L.catBody },
       { kind: 'toggle', key: toggleKey, title: L.toggleTitle, body: L.toggleBody },
-      { kind: 'info', sel: '.mf-feather-icon-tabs', title: L.mapTitle, body: L.mapBody },
+      { kind: 'info', sel: '.sod-nav', title: L.mapTitle, body: L.mapBody },
       { kind: 'click', sel: `[data-mf-profile="${perfProfile}"]`, title: L.perfTitle, body: L.perfBody },
       { kind: 'click', sel: '[data-page="shaders"]', title: L.shadersTabTitle, body: L.shadersTabBody },
       { kind: 'click', sel: '[data-page="render"]', title: L.animsTabTitle, body: L.animsTabBody },
@@ -134273,6 +136263,12 @@ function normalize(entry) {
       const key = String(payload.key);
       if (!NSB_BOOLEAN_KEYS.includes(key)) return;
       const enabled = payload.enabled !== false;
+      if (enabled && expGated(key) && experimentalTierOk !== true) {
+        document.dispatchEvent(new CustomEvent('minifeather:nsb-state-data', {
+          detail: nsbStatePayload()
+        }));
+        return;
+      }
       if (key === 'freecam' && enabled && !requestFreecamAccess()) {
         showFreecamDenied();
         document.dispatchEvent(new CustomEvent('minifeather:nsb-state-data', {
@@ -136427,7 +138423,7 @@ function normalize(entry) {
         input.dispatchEvent(new Event('change', { bubbles: true }));
       });
       input.addEventListener('change', async () => {
-        if (input.checked && key.startsWith('experimental') && experimentalTierOk !== true) {
+        if (input.checked && expGated(key) && experimentalTierOk !== true) {
           input.checked = false;
           const state = label.querySelector('.mf-feature-state');
           if (state) {
@@ -137510,7 +139506,7 @@ function normalize(entry) {
     sendHalloweenThemeConfig();
     if (experimentalTierOk === false) {
       for (const k of NSB_BOOLEAN_KEYS) {
-        if (k.startsWith('experimental')) { settings[k] = false; guiSettings[k] = false; }
+        if (expGated(k)) { settings[k] = false; guiSettings[k] = false; }
       }
     }
     enforceFirstPersonCompatibility();
@@ -137524,6 +139520,7 @@ function normalize(entry) {
     setModuleEnabled('menuHub', settings.menuHub);
     // dispatch directo aunque el lifecycle no cambie de estado: el hub relee language
     sendMenuHubConfig(settings.menuHub);
+    setModuleEnabled('pvTitle', settings.pvTitle);
     setModuleEnabled('discord', settings.rebrand && settings.discord);
     setModuleEnabled('keystrokes', settings.keystrokes);
     setModuleEnabled('fpsCounter', settings.fpsCounter);
@@ -137551,6 +139548,7 @@ function normalize(entry) {
     setModuleEnabled('itemPhysics', settings.itemPhysics);
     setModuleEnabled('noWeather', settings.noWeather);
     setModuleEnabled('fullBright', settings.fullBright);
+    setModuleEnabled('fpsTurbo', settings.fpsTurbo);
     sendDeferredConfig();
     sendAntiTearConfig();
     setModuleEnabled('waterStyle', settings.waterStyle);
@@ -138246,6 +140244,7 @@ function normalize(entry) {
     initAllayPetsModule();
     initGifChatModule();
     initNoWeatherModule();
+    initFpsTurboModule();
     initFullBrightModule();
     initVanillaAnimationsModule();
     initPlayerAnimsModule();
@@ -138263,6 +140262,7 @@ function normalize(entry) {
     initLocalGamesModule();
     initGuiPatchModule();
     initMenuHubModule();
+    initPvTitleModule();
     initCustomShaderModule();
     initWaterStyleModule();
     initRainbowModule();
@@ -138465,6 +140465,26 @@ function normalize(entry) {
       settings.panelBackgroundColor = normalizePanelColor(settings.panelBackgroundColor, DEFAULT_SETTINGS.panelBackgroundColor);
       settings.panelScale = clampPanelScale(settings.panelScale);
       settings.pageZoomEnabled = settings.pageZoomEnabled !== false;
+      // water style ON por defecto: el agua vainilla plana es lo que todo el
+      // mundo llama "agua de temu". migración una sola vez para configs viejas
+      // guardadas con false (y alpha 0.12 → 0.72, casi invisible); quien la
+      // apague después, se queda apagada.
+      try {
+        if (!localStorage.getItem('mf_waterstyle_on_migrated')) {
+          localStorage.setItem('mf_waterstyle_on_migrated', '1');
+          settings.waterStyle = true;
+          if (Number(settings.waterStyleAlpha) === 0.12) settings.waterStyleAlpha = 0.72;
+        }
+        // oleaje calmado (marea, no hervidor): el 2.0 era el default de la
+        // etapa "tormenta"; si el usuario no lo cambió a mano, baja a 1.25
+        if (!localStorage.getItem('mf_waterstyle_calm_migrated')) {
+          localStorage.setItem('mf_waterstyle_calm_migrated', '1');
+          if (Number(settings.waterStyleWaveScale) === 2.0) {
+            settings.waterStyleWaveScale = 1.25;
+            saveSettings(true);
+          }
+        }
+      } catch (_) {}
       applyPanelScale();
       guiSettings = {
         ...settings,

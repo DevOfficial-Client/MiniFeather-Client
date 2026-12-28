@@ -90,6 +90,21 @@
     { id: 'about', icon: '🪶', labelKey: 'tabAbout' }
   ];
 
+  // módulos "juguete" que no pinta nada en survival/pvp competitivo (horror,
+  // spider-*, bots, minijuegos): viven SOLO en la pestaña experimental y
+  // quedan bloqueados sin tier mftester+ (100-9183)
+  const EXP_EXCLUSIVE_KEYS = Object.freeze(new Set([
+    'horror', 'duckMobs', 'patPat', 'idlePlayerBot', 'rhythmParkour', 'pvTitle'
+  ]));
+
+  function expGated(key) {
+    return EXP_EXCLUSIVE_KEYS.has(key) || String(key).startsWith('experimental');
+  }
+
+  function expAllowed(key) {
+    return !expGated(key) || experimentalTierOk === true;
+  }
+
   const MODULE_VERSION = chrome.runtime?.getManifest?.().version || '4.9.2';
 
   const ELYTRA_FLIGHT_PRESETS = Object.freeze({
@@ -680,6 +695,7 @@
     rebrand: true,
     classicTitle: false,
     menuHub: false,
+    pvTitle: false,
     supportAds: false,
     startupAnimation: true,
     discord: true,
@@ -711,6 +727,7 @@
     fullBright: false,
     fullBrightFloor: 0.16,
     fullBrightNatural: true,
+    fpsTurbo: false,
     antiAfk: false,
     antiAfkDelay: 120,
     autoSprint: false,
@@ -781,10 +798,10 @@
     deferredExposure: 0.8,
     deferredSaturation: 1.0,
     deferredBloom: 0.13,
-    waterStyle: false,
-    waterStyleAlpha: 0.12,
+    waterStyle: true,
+    waterStyleAlpha: 0.72,
     waterStyleTintMix: 0.85,
-    waterStyleWaveScale: 2.0,
+    waterStyleWaveScale: 1.25,
     waterStyleAcrylic: 0.55,
     kotoSky: false,
     kotoSkyStrength: 1.0,
@@ -830,7 +847,7 @@
     halloweenTheme: true,
     halloweenAnimations: true,
     panelBackgroundColor: '#0e1115',
-    panelScale: 68,
+    panelScale: 100,
     pageZoomEnabled: true,
     experimentalRealistic: false,
     experimentalRealisticLevel: 'medium',
@@ -901,18 +918,72 @@
   function clampPanelScale(value) {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return DEFAULT_SETTINGS.panelScale;
-    return Math.min(120, Math.max(50, n));
+    // sin bloqueo artificial: solo el rango que el propio navegador acepta
+    // para el zoom de pestaña (25%–500%)
+    return Math.min(500, Math.max(25, n));
   }
 
+  // la escala se aplica al CONTENIDO (#mf-gui-shell con zoom + tamaño
+  // compensado), NO al panel: el panel lleva transform inline por el drag /
+  // centerPanel (translate(-50%,-50%)) y pisaba el scale; así el panel
+  // siempre llena la pantalla y la escala solo agranda/achica lo de dentro.
+  // Nada de zoom de pestaña (chrome.tabs.setZoom hacía saltar el bubble
+  // nativo "68% − + Restablecer").
   function applyPanelScale() {
-    const s = clampPanelScale(settings.panelScale);
-    if (!settings.pageZoomEnabled) return;
-    try {
-      chrome?.runtime?.sendMessage?.({ type: 'mfSetPageZoom', zoom: s / 100 }, () => {
-        void chrome.runtime.lastError;
-      });
-    } catch (_) {}
+    undoLegacyPageZoomOnce();
+    migrateLegacyPanelScaleOnce();
+    const shell = document.querySelector('#mf-gui #mf-gui-shell');
+    if (!shell) return;
+    const clear = () => {
+      shell.style.zoom = '';
+      shell.style.width = '';
+      shell.style.height = '';
+    };
+    if (!settings.pageZoomEnabled) { clear(); return; }
+    const s = clampPanelScale(settings.panelScale) / 100;
+    if (s === 1) { clear(); return; }
+    shell.style.zoom = String(s);
+    shell.style.width = `calc(100% / ${s})`;
+    shell.style.height = `calc(100% / ${s})`;
   }
+
+  // el panelScale viejo (68) existía para compensar el zoom de pestaña; con
+  // la escala CSS del panel el tamaño natural es 100%. migración una sola vez
+  function migrateLegacyPanelScaleOnce() {
+    if (migrateLegacyScaleDone) return;
+    migrateLegacyScaleDone = true;
+    try {
+      chrome?.storage?.local?.get?.(['mfPanelScale100Done'], (res) => {
+        if (chrome.runtime.lastError || res?.mfPanelScale100Done) return;
+        try { chrome?.storage?.local?.set?.({ mfPanelScale100Done: true }); } catch (_) {}
+        if (Number(settings.panelScale) === 68) {
+          settings.panelScale = 100;
+          guiSettings.panelScale = 100;
+          saveSettings(true);
+        }
+      });
+    } catch (_) { migrateLegacyScaleDone = false; }
+  }
+  let migrateLegacyScaleDone = false;
+
+  // migración: devolver el zoom de la pestaña a 100% una sola vez, por si el
+  // client de antes lo había dejado al 68% en el origen
+  function undoLegacyPageZoomOnce() {
+    if (undoLegacyZoomDone) return;
+    undoLegacyZoomDone = true;
+    try {
+      chrome?.storage?.local?.get?.(['mfLegacyZoomResetDone'], (res) => {
+        if (chrome.runtime.lastError || res?.mfLegacyZoomResetDone) return;
+        try {
+          chrome?.runtime?.sendMessage?.({ type: 'mfSetPageZoom', zoom: 1 }, () => {
+            void chrome.runtime.lastError;
+          });
+        } catch (_) {}
+        try { chrome?.storage?.local?.set?.({ mfLegacyZoomResetDone: true }); } catch (_) {}
+      });
+    } catch (_) { undoLegacyZoomDone = false; }
+  }
+  let undoLegacyZoomDone = false;
 
   const TRANSLATIONS = globalThis.MINIFEATHER_TRANSLATIONS || { en: {} };
 
@@ -2501,6 +2572,21 @@
     if (document.getElementById('mf-gui-style')) return;
     const style = document.createElement('style');
     style.id = 'mf-gui-style';
+    // assets de identidad Pv para el skin (fuente pixel + fondo estrellado)
+    let pvSkinFont = '';
+    let pvSkinBackdrop = '';
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+        pvSkinFont = chrome.runtime.getURL('assets/ui/pv/Miniblox-Regular.otf');
+        pvSkinBackdrop = chrome.runtime.getURL('assets/ui/pv/default-DKNlYibk.png');
+      } else {
+        pvSkinFont = 'https://pixelvortex3241.netlify.app/assets/Miniblox-Regular-Lz-C8nWS.otf';
+        pvSkinBackdrop = 'https://pixelvortex3241.netlify.app/assets/default-DKNlYibk.png';
+      }
+    } catch (_) {
+      pvSkinFont = 'https://pixelvortex3241.netlify.app/assets/Miniblox-Regular-Lz-C8nWS.otf';
+      pvSkinBackdrop = 'https://pixelvortex3241.netlify.app/assets/default-DKNlYibk.png';
+    }
     style.textContent = `
       #mf-gui-overlay {
         position:fixed;
@@ -2524,8 +2610,8 @@
         top:50%;
         left:50%;
         transform:translate(-50%,-50%);
-        width:min(1120px, calc(100vw - 24px));
-        height:min(700px, calc(100vh - 24px));
+        width:calc(100vw - 96px);
+        height:calc(100vh - 48px);
         background:var(--mf-bg);
         border:1px solid var(--mf-border);
         border-radius:22px;
@@ -3474,8 +3560,8 @@
       }
       @media (max-width: 820px) {
         #mf-gui {
-          width:calc(100vw - 16px);
-          height:calc(100vh - 16px);
+          width:calc(100vw - 96px);
+          height:calc(100vh - 48px);
           transform:translate(-50%,-50%) scale(1);
         }
         #mf-gui-shell {
@@ -3569,13 +3655,13 @@
       #mf-gui {
         --mf-ui-accent:#ef3b3b;
         --mf-ui-panel:#0e1115;
-        width:min(1122px, calc(100vw - 28px));
-        height:min(694px, calc(100vh - 28px));
+        width:calc(100vw - 96px);
+        height:calc(100vh - 48px);
         top:50%;
         left:50%;
         transform:translate(-50%,-50%);
         border:0;
-        border-radius:6px;
+        border-radius:0;
         background:var(--mf-ui-panel);
         box-shadow:0 28px 80px rgba(0,0,0,.72);
         overflow:hidden;
@@ -3798,6 +3884,190 @@
       .mf-toggle:has(.mf-experimental-level) .mf-switch-hidden { z-index:2; }
       @media (max-width:1100px) { .mf-toggle-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
       @media (max-width:780px) { .mf-toggle-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+      /* ===== sodium-style layout: última capa, gana la cascada ===== */
+      #mf-gui-shell { display:flex !important; flex-direction:row !important; align-items:stretch !important; gap:0 !important; }
+      #mf-gui-sidebar { width:208px; flex:0 0 208px; display:flex; flex-direction:column; gap:2px; padding:12px 8px 8px; background:#0c0f13; border-right:1px solid #23282e; overflow-y:auto; }
+      .sod-brand { display:flex; align-items:center; gap:9px; padding:2px 10px 12px; font-size:14px; font-weight:800; color:#f2f4f7; letter-spacing:.2px; }
+      .sod-brand-icon, .sod-nav-icon { width:18px; height:18px; display:inline-flex; flex:0 0 auto; color:#8b929b; }
+      .sod-brand-icon svg, .sod-nav-icon svg, .sod-brand-icon img, .sod-nav-icon img { width:100%; height:100%; image-rendering:pixelated; }
+      .sod-nav { display:flex; flex-direction:column; gap:2px; }
+      .sod-nav-item { display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:#a8afb7; font:inherit; font-size:13px; font-weight:600; text-align:left; cursor:pointer; }
+      .sod-nav-item:hover { background:#161b21; color:#e9ecf0; }
+      .sod-nav-item.active { background:var(--mf-ui-accent,#ef3b3b); color:#fff; }
+      .sod-nav-item.active .sod-nav-icon { color:#fff; }
+      .sod-nav-foot { margin-top:auto; padding:10px; font-size:10px; color:#565d66; }
+      #mf-gui-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+      #mf-gui-topbar { position:static !important; display:flex !important; align-items:center !important; gap:10px !important; padding:12px 16px !important; background:rgba(5,6,10,.72) !important; -webkit-backdrop-filter:blur(4px) !important; backdrop-filter:blur(4px) !important; border-bottom:3px solid #000 !important; }
+      #mf-gui-page-title { position:static !important; margin:0 auto 0 0 !important; font-size:17px !important; font-weight:800 !important; color:#f2f4f7 !important; }
+      #mf-gui-search { width:min(300px,36vw) !important; height:32px !important; margin:0 !important; }
+      #mf-gui-topbar .mf-feather-close { position:static !important; right:auto !important; }
+      .sod-icon-btn { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border:1px solid #2b3138; border-radius:7px; background:#12161b; color:#a8afb7; cursor:pointer; font:inherit; font-size:15px; font-weight:700; }
+      .sod-icon-btn:hover { color:#fff; border-color:#3a424b; background:#181d23; }
+      .sod-icon-btn svg { width:15px; height:15px; }
+      #mf-gui-content { padding:12px 16px 16px; }
+      /* contenido en columna centrada legible (el panel ahora es full-viewport) */
+      #mf-gui-page { max-width:1500px; margin:0 auto; width:100%; }
+      #mf-feather-filterbar { max-width:1500px; margin:0 auto; width:100%; }
+      #mf-feather-filterbar { background:transparent !important; border:0 !important; padding:0 0 10px !important; }
+      /* módulos en rectángulos individuales: grid auto-ajustable, varios por hilera */
+      .mf-toggle-grid, .mf-feather-module-grid {
+        display:grid !important;
+        grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)) !important;
+        gap:10px !important;
+      }
+      .mf-toggle { display:flex !important; flex-direction:row !important; align-items:center !important; gap:8px !important; width:100% !important; min-height:68px !important; padding:16px 18px !important; border:1px solid transparent !important; border-radius:0 !important; background:transparent !important; box-shadow:none !important; }
+      .mf-toggle:hover { border-color:#2c323a !important; background:#14181e !important; }
+      .mf-toggle:has(.mf-switch-hidden:checked) { border-color:#2c333c !important; background:#12161c !important; }
+      .mf-toggle .mf-feature-icon { display:flex !important; flex:0 0 auto; width:34px !important; height:34px !important; align-items:center !important; justify-content:center !important; }
+      .mf-toggle .mf-feature-icon img, .mf-toggle .mf-feature-icon svg { width:100% !important; height:100% !important; image-rendering:pixelated; }
+      .mf-toggle-copy { flex:1 1 auto !important; display:flex !important; flex-direction:row !important; align-items:baseline !important; justify-content:flex-start !important; gap:8px !important; text-align:left !important; }
+      .mf-toggle-copy strong { font-size:19px !important; color:#eef1f4 !important; white-space:nowrap !important; max-width:none !important; }
+      .mf-toggle-copy span { display:block !important; font-size:14.5px !important; color:#8b929b !important; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:none !important; }
+      .mf-toggle .mf-feature-favorite, .mf-toggle .mf-feature-settings { position:static !important; opacity:0; transition:opacity .12s ease; }
+      .mf-toggle:hover .mf-feature-favorite, .mf-toggle:hover .mf-feature-settings, .mf-toggle .mf-feature-favorite.active { opacity:.85; }
+      .mf-toggle .mf-feature-state { position:static !important; left:auto !important; right:auto !important; top:auto !important; bottom:auto !important; width:auto !important; padding:4px 12px !important; border-radius:999px !important; font-size:13px !important; font-weight:800 !important; }
+      .mf-toggle .mf-experimental-level { position:static !important; left:auto !important; bottom:auto !important; }
+      .mf-toggle:has(.mf-experimental-level) .mf-feature-state { left:auto !important; }
+      .mf-card { border-radius:10px !important; padding:16px 18px !important; }
+      .mf-card-title { font-size:18px !important; margin-bottom:5px !important; }
+      .mf-page-stack { gap:8px !important; }
+      .mf-new-badge { display:none !important; }
+      @media (max-width:900px) { #mf-gui-sidebar { width:60px; flex-basis:60px; } .sod-nav-label, .sod-brand > span:last-child, .sod-nav-foot { display:none; } .sod-brand { padding:2px 4px 12px; } .sod-nav-item { justify-content:center; padding:9px 4px; } }
+
+      /* ===== skin Pv: identidad pixel de miniblox/pv (última capa) ===== */
+      @font-face { font-family:'MFPixel'; src:url('${pvSkinFont}') format('opentype'); font-display:swap; }
+      #mf-gui {
+        background:
+          linear-gradient(rgba(6,7,12,.88), rgba(6,7,12,.93)),
+          url('${pvSkinBackdrop}') center center / cover no-repeat,
+          #06070c;
+        border:3px solid #000;
+      }
+      /* tipografía pixel en títulos, botones y navegación */
+      #mf-gui-page-title, #mf-gui-page h1, .mf-card-title,
+      #mf-gui .mf-btn, #mf-gui button, #mf-gui select,
+      #mf-gui-sidebar .sod-nav-item, #mf-gui-sidebar .sod-brand, #mf-gui-sidebar .sod-nav-foot,
+      #mf-gui input[type="text"], #mf-gui input[type="search"], #mf-gui .mf-input,
+      #mf-gui .mf-feature-state, #mf-gui .mf-feather-category, #mf-gui .mf-feather-tool {
+        font-family:'MFPixel','Faithful','Inter',sans-serif;
+        letter-spacing:.08em;
+        text-shadow:.08em .08em #222;
+      }
+      #mf-gui-page-title { text-transform:uppercase; }
+      /* botones y controles con la receta Pv: acrílico + borde negro 3px */
+      #mf-gui .mf-btn, #mf-gui button, #mf-gui .sod-icon-btn {
+        background:rgba(0,0,0,.4);
+        background-blend-mode:exclusion;
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border:3px solid #000; border-radius:0;
+      }
+      #mf-gui .mf-btn:hover:not(:disabled), #mf-gui button:hover:not(:disabled) {
+        background:rgba(84,84,84,.6); border-color:#000;
+      }
+      /* filas y cards: acrílico, bordes negros rectos */
+      #mf-gui .mf-card {
+        background:rgba(0,0,0,.45);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border:3px solid #000; border-radius:0;
+      }
+      #mf-gui .mf-toggle {
+        background:rgba(0,0,0,.35);
+        border:3px solid rgba(0,0,0,.85); border-radius:0;
+      }
+      #mf-gui .mf-toggle:hover { background:rgba(84,84,84,.45); border-color:#000; }
+      #mf-gui .mf-toggle:has(.mf-switch-hidden:checked) { background:rgba(22,28,22,.55); border-color:#000; }
+      #mf-gui .mf-feature-state { border:2px solid #000; border-radius:0; }
+      /* sidebar y topbar acrílicos */
+      #mf-gui-sidebar {
+        background:rgba(5,6,10,.78);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border-right:3px solid #000;
+      }
+      #mf-gui .sod-nav-item { border-radius:0; border:2px solid transparent; }
+      #mf-gui .sod-nav-item.active { border-color:#000; }
+      #mf-gui .sod-nav-item:hover:not(.active) { background:rgba(84,84,84,.4); }
+      #mf-gui-topbar {
+        background:rgba(5,6,10,.72);
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+        border-bottom:3px solid #000;
+      }
+      #mf-gui .mf-input, #mf-gui-search {
+        background:rgba(0,0,0,.4); border:3px solid #000; border-radius:0;
+        -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+      }
+      /* botones micro: borde 2px para no verse gordos */
+      #mf-gui .mf-feature-settings, #mf-gui .mf-feature-favorite, #mf-gui .sod-icon-btn { border-width:2px; }
+      /* scrollbar cuadrado a juego */
+      #mf-gui ::-webkit-scrollbar { width:10px; }
+      #mf-gui ::-webkit-scrollbar-thumb { background:#3a3f46; border:2px solid #000; }
+      #mf-gui ::-webkit-scrollbar-track { background:rgba(0,0,0,.35); }
+      /* el bloque Feather fija height:178px + icono 73px + columna centrada
+         en los tiles del grid: se neutraliza para que sean rectángulos
+         compactos de una fila (el height:178px ganaba a cualquier min-height) */
+      /* tiles VERTICALES: icono ARRIBA, texto abajo — todo grande */
+      #mf-gui .mf-toggle-grid .mf-toggle, #mf-gui .mf-feather-module-grid .mf-toggle {
+        height:auto !important;
+        min-height:210px !important;
+        padding:18px 14px 14px !important;
+        flex-direction:column !important;
+        align-items:center !important;
+        justify-content:flex-start !important;
+        text-align:center !important;
+        gap:10px !important;
+        position:relative !important;
+        border-radius:0 !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-icon, #mf-gui .mf-feather-module-grid .mf-feature-icon {
+        width:64px !important; height:64px !important;
+        margin-bottom:2px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy, #mf-gui .mf-feather-module-grid .mf-toggle-copy {
+        flex:1 1 auto !important;
+        flex-direction:column !important; align-items:center !important;
+        justify-content:flex-start !important; text-align:center !important; gap:6px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy strong, #mf-gui .mf-feather-module-grid .mf-toggle-copy strong {
+        font-size:22px !important; white-space:normal !important; text-align:center !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-toggle-copy span, #mf-gui .mf-feather-module-grid .mf-toggle-copy span {
+        display:block !important; font-size:15.5px !important;
+        white-space:normal !important; text-overflow:clip !important;
+        overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+        text-align:center !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-state, #mf-gui .mf-feather-module-grid .mf-feature-state {
+        margin-top:2px !important;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-favorite, #mf-gui .mf-feather-module-grid .mf-feature-favorite {
+        position:absolute !important; right:10px; top:10px;
+      }
+      #mf-gui .mf-toggle-grid .mf-feature-settings, #mf-gui .mf-feather-module-grid .mf-feature-settings {
+        position:absolute !important; left:10px; bottom:10px;
+      }
+      /* ===== navegación horizontal ABAJO (dock) ===== */
+      #mf-gui-shell { flex-direction:column !important; }
+      #mf-gui-main { order:0; }
+      #mf-gui-sidebar {
+        order:1;
+        width:100% !important;
+        flex:0 0 auto !important;
+        flex-direction:row !important;
+        align-items:center !important;
+        gap:8px !important;
+        padding:8px 12px !important;
+        border-right:0 !important;
+        border-top:3px solid #000 !important;
+        overflow-x:auto; overflow-y:hidden;
+      }
+      .sod-brand { padding:0 12px 0 4px; }
+      .sod-nav { flex-direction:row !important; align-items:center; gap:4px; overflow-x:auto; }
+      .sod-nav-item { padding:7px 12px !important; white-space:nowrap; }
+      .sod-nav-foot { margin:0 0 0 auto; padding:0 10px; }
+      @media (max-width:900px) {
+        #mf-gui-sidebar { width:100% !important; flex-basis:auto !important; }
+        .sod-nav-label, .sod-brand > span:last-child { display:inline !important; }
+        .sod-nav-item { padding:7px 10px !important; }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -3819,21 +4089,20 @@
       { page: 'render', key: 'titanTiny', title: t('titanTiny'), desc: t('titanTinyDesc'), tags: [] },
       { page: 'render', key: 'betterPlayerLayers', title: t('betterPlayerLayers'), desc: t('betterPlayerLayersDesc'), tags: [] },
       { page: 'render', key: 'firstPerson', title: t('firstPerson'), desc: t('firstPersonDesc'), tags: ['new'] },
-      { page: 'render', key: 'experimentalBetterAnimationCape', title: t('experimentalBetterAnimationCapeTitle'), desc: t('experimentalBetterAnimationCapeDesc'), tags: [] },
+      { page: 'render', key: 'experimentalBetterAnimationCape', title: t('experimentalBetterAnimationCapeTitle'), desc: t('experimentalBetterAnimationCapeDesc'), tags: [], exp: true },
       { page: 'render', key: 'healthNameTags', title: t('healthNameTags'), desc: t('healthNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'distanceNameTags', title: t('distanceNameTags'), desc: t('distanceNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'damageParticles', title: t('damageParticles'), desc: t('damageParticlesDesc'), tags: ['pvp'] },
       { page: 'render', key: 'waterSplash', title: t('waterSplash'), desc: t('waterSplashDesc'), tags: ['new'] },
       { page: 'render', key: 'shineAmbience', title: t('shineAmbience'), desc: t('shineAmbienceDesc'), tags: ['new'] },
-      { page: 'render', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [] },
-      { page: 'render', key: 'patPat', title: t('patPat'), desc: t('patPatDesc'), tags: [] },
-      { page: 'render', key: 'duckMobs', title: t('duckMobs'), desc: t('duckMobsDesc'), tags: ['new'] },
+      { page: 'render', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [], exp: true },
       { page: 'render', key: 'critterSkins', title: 'critter variants (cats/wolves)', desc: 'wolf variant textures (persistent per entity) + pack cat models', tags: ['new'] },
       { page: 'render', key: 'crittersMobs', title: t('crittersMobs'), desc: t('crittersMobsDesc'), tags: ['new'] },
       { page: 'render', key: 'allayPets', title: t('allayPets'), desc: t('allayPetsDesc'), tags: ['new'] },
       { page: 'render', key: 'itemPhysics', title: t('itemPhysics'), desc: t('itemPhysicsDesc'), tags: [] },
       { page: 'render', key: 'noWeather', title: t('noWeather'), desc: t('noWeatherDesc'), tags: [] },
       { page: 'render', key: 'fullBright', title: t('fullBright'), desc: t('fullBrightDesc'), tags: [] },
+      { page: 'render', key: 'fpsTurbo', title: t('fpsTurbo'), desc: t('fpsTurboDesc'), tags: ['new'] },
       { page: 'render', key: 'vanillaAnimations', title: t('vanillaAnimations'), desc: t('vanillaAnimationsDesc'), tags: [] },
       { page: 'render', key: 'handSway', title: t('handSway'), desc: t('handSwayDesc'), tags: [] },
       { page: 'render', key: 'playerAnims', title: t('playerAnims'), desc: t('playerAnimsDesc'), tags: ['new'] },
@@ -3846,7 +4115,7 @@
       { page: 'shaders', key: 'customShader', title: t('navShaders'), desc: t('shadersDesc'), tags: [] },
       { page: 'shaders', key: 'antiTear', title: 'anti-tear (vanilla fix)', desc: 'clamps miniblox motion blur + temporal god rays so frames never ghost', tags: ['new'] },
       { page: 'shaders', key: 'deferredPipeline', title: 'deferred pipeline (iterationt)', desc: 'bloom + AgX faithful to Tahnass\'s IterationT pack', tags: ['new'] },
-      { page: 'shaders', key: 'waterStyle', title: 'water style', desc: 'agua clara con tinte verdoso: opacidad y fuerza del tinte ajustables', tags: ['new'] },
+      { page: 'shaders', key: 'waterStyle', title: 'water style', desc: 'agua translúcida con oleaje real, cáusticas y destello del sol; opacidad y tinte ajustables', tags: ['new'] },
       { page: 'shaders', key: 'rainbow', title: 'arcoiris procedural', desc: 'arco anclado al anti-sol con espectro, secundario y banda de Alexander', tags: ['new'] },
       { page: 'shaders', key: 'kotoSky', title: 'koto sky', desc: 'cielo nocturno real con vía láctea (pack "nighttime sky" de koto): aparece al anochecer y se apaga con lluvia', tags: ['new'] },
       { page: 'movement', key: 'autoSprint', title: t('autoSprint'), desc: t('autoSprintDesc'), tags: ['pvp'] },
@@ -3854,8 +4123,6 @@
       { page: 'movement', key: 'antiAfk', title: t('antiAfk'), desc: t('antiAfkDesc'), tags: [] },
       { page: 'world', key: 'autoRespawn', title: t('autoRespawn'), desc: t('autoRespawnDesc'), tags: ['pvp'] },
       { page: 'world', key: 'autoReconnect', title: t('autoReconnect'), desc: t('autoReconnectDesc'), tags: ['pvp'] },
-      { page: 'world', key: 'idlePlayerBot', title: t('idlePlayerBot'), desc: t('idlePlayerBotDesc'), tags: ['new'] },
-      { page: 'world', key: 'rhythmParkour', title: t('rhythmParkour'), desc: t('rhythmParkourDescShort'), tags: ['new'] },
       { page: 'chat', key: 'chatVideos', title: t('chatVideos'), desc: t('chatVideosDesc'), tags: [] },
       { page: 'chat', key: 'chatLinks', title: t('chatLinks'), desc: t('chatLinksDesc'), tags: [] },
       { page: 'chat', key: 'chatMemes', title: t('chatMemes'), desc: t('chatMemesDesc'), tags: [] },
@@ -3929,7 +4196,9 @@
   const PIXEL_ICON_ALIAS_VERSION = 1;
   const MF_PIXEL_ICON_ALIASES = {
     roundMinimap: 'world',
-    rainbow: 'shaders'
+    rainbow: 'shaders',
+    fpsTurbo: 'fpsCounter',
+    pvTitle: 'menuHub'
   };
   const MF_PIXEL_ICON_NAMES = Object.freeze([
     'home', 'grid', 'close', 'search', 'heart', 'settings',
@@ -4030,50 +4299,50 @@
   function getPanelTemplate() {
     return `
       <div id="mf-gui-shell">
-        <div id="mf-gui-topbar">
-          <div class="mf-feather-nav-main">
-            <button class="mf-feather-main-tab ${activePage === 'dashboard' && !searchQuery ? 'active' : ''}" data-page="dashboard">
-              <span class="mf-feather-grid-icon">${iconSvg('grid')}</span>
-              <span>${t('modMenu')}</span>
-            </button>
-            <div class="mf-feather-icon-tabs">
-              ${NAV_ITEMS.filter(item => item.id !== 'dashboard').map(item => `
-                <button class="mf-feather-icon-tab ${activePage === item.id && !searchQuery ? 'active' : ''}" data-page="${item.id}" title="${t(item.labelKey)}">
-                  <span class="mf-feather-tab-icon">${iconSvg(item.id)}</span>
-                </button>
-              `).join('')}
-            </div>
+        <aside id="mf-gui-sidebar">
+          <div class="sod-brand"><span class="sod-brand-icon">${iconSvg('home')}</span><span>MiniFeather</span></div>
+          <nav class="sod-nav">
+            ${NAV_ITEMS.map(item => `
+              <button class="sod-nav-item ${activePage === item.id && !searchQuery ? 'active' : ''}" data-page="${item.id}" title="${t(item.labelKey)}">
+                <span class="sod-nav-icon">${iconSvg(item.id === 'dashboard' ? 'grid' : item.id)}</span>
+                <span class="sod-nav-label">${t(item.labelKey)}</span>
+              </button>
+            `).join('')}
+          </nav>
+          <div class="sod-nav-foot">MiniFeather v${MODULE_VERSION}</div>
+        </aside>
+        <div id="mf-gui-main">
+          <div id="mf-gui-topbar">
+            <h2 id="mf-gui-page-title" aria-hidden="true"></h2>
+            <span id="mf-active-count" class="mf-active-count" aria-live="polite"></span>
+            <button id="mf-gui-help" class="sod-icon-btn" title="primeros pasos (｡•̀ᴗ-)✧">?</button>
+            <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
+            <button id="mf-gui-close" class="sod-icon-btn mf-feather-close" title="${t('close')}">${iconSvg('close')}</button>
           </div>
-          <h2 id="mf-gui-page-title" aria-hidden="true"></h2>
-          <button id="mf-gui-help" class="mf-feather-close" title="primeros pasos (｡•̀ᴗ-)✧" style="right:52px;color:#b79bff;border-color:rgba(183,155,255,.45);font-size:20px;font-weight:700">?</button>
-          <button id="mf-gui-close" class="mf-feather-close" title="${t('close')}">${iconSvg('close')}</button>
-        </div>
 
-        <div id="mf-gui-content">
-          <div id="mf-feather-filterbar">
-            <div class="mf-feather-categories">
-              <button class="mf-feather-category ${activeCategory === 'all' ? 'active' : ''}" data-category="all">${t('filterAll')}</button>
-              <button class="mf-feather-category ${activeCategory === 'new' ? 'active' : ''}" data-category="new">${t('filterNew')}</button>
-              <button class="mf-feather-category ${activeCategory === 'hud' ? 'active' : ''}" data-category="hud">${t('filterHud')}</button>
-              <button class="mf-feather-category ${activeCategory === 'pvp' ? 'active' : ''}" data-category="pvp">${t('filterPvp')}</button>
+          <div id="mf-gui-content">
+            <div id="mf-feather-filterbar">
+              <div class="mf-feather-categories">
+                <button class="mf-feather-category ${activeCategory === 'all' ? 'active' : ''}" data-category="all">${t('filterAll')}</button>
+                <button class="mf-feather-category ${activeCategory === 'new' ? 'active' : ''}" data-category="new">${t('filterNew')}</button>
+                <button class="mf-feather-category ${activeCategory === 'hud' ? 'active' : ''}" data-category="hud">${t('filterHud')}</button>
+                <button class="mf-feather-category ${activeCategory === 'pvp' ? 'active' : ''}" data-category="pvp">${t('filterPvp')}</button>
+              </div>
+              <div class="mf-feather-tools">
+                <button class="mf-feather-tool ${favoritesOnly ? 'active' : ''}" type="button" data-mf-favorites title="${t('favorites')}">${iconSvg('heart')}</button>
+              </div>
             </div>
-            <div class="mf-feather-tools">
-              <span id="mf-active-count" class="mf-active-count" aria-live="polite"></span>
-              <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
-              <button class="mf-feather-tool ${favoritesOnly ? 'active' : ''}" type="button" data-mf-favorites title="${t('favorites')}">${iconSvg('heart')}</button>
-              <button class="mf-feather-tool" type="button" title="${t('grid')}">${iconSvg('grid')}</button>
-            </div>
+            ${isHalloweenAvailable() ? `<div class="mf-halloween-ribbon" aria-hidden="true">
+              <img class="mf-halloween-ribbon-pumpkin" src="${chrome.runtime.getURL('assets/ui/halloween/pumpkin.svg')}" alt="">
+              <div class="mf-halloween-ribbon-copy"><span>${t('halloweenRibbon')}</span><strong>${t('halloweenTitle')}</strong></div>
+              <div class="mf-halloween-ribbon-art">
+                <img class="mf-halloween-ribbon-bat" src="${chrome.runtime.getURL('assets/ui/halloween/bat.svg')}" alt="">
+                <img class="mf-halloween-ribbon-ghost" src="${chrome.runtime.getURL('assets/ui/halloween/ghost.svg')}" alt="">
+                <img class="mf-halloween-ribbon-lantern" src="${chrome.runtime.getURL('assets/ui/halloween/lantern.svg')}" alt="">
+              </div>
+            </div>` : ''}
+            <div id="mf-gui-page"></div>
           </div>
-          ${isHalloweenAvailable() ? `<div class="mf-halloween-ribbon" aria-hidden="true">
-            <img class="mf-halloween-ribbon-pumpkin" src="${chrome.runtime.getURL('assets/ui/halloween/pumpkin.svg')}" alt="">
-            <div class="mf-halloween-ribbon-copy"><span>${t('halloweenRibbon')}</span><strong>${t('halloweenTitle')}</strong></div>
-            <div class="mf-halloween-ribbon-art">
-              <img class="mf-halloween-ribbon-bat" src="${chrome.runtime.getURL('assets/ui/halloween/bat.svg')}" alt="">
-              <img class="mf-halloween-ribbon-ghost" src="${chrome.runtime.getURL('assets/ui/halloween/ghost.svg')}" alt="">
-              <img class="mf-halloween-ribbon-lantern" src="${chrome.runtime.getURL('assets/ui/halloween/lantern.svg')}" alt="">
-            </div>
-          </div>` : ''}
-          <div id="mf-gui-page"></div>
         </div>
       </div>
     `;
@@ -4117,6 +4386,7 @@
     fps: 'fpsCounter', fpscounter: 'fpsCounter',
     gui: 'guiPatch', guipatch: 'guiPatch',
     menuhub: 'menuHub', hub: 'menuHub', menuhome: 'menuHub', iniciohub: 'menuHub',
+    pvtitle: 'pvTitle', pv: 'pvTitle', pvmenu: 'pvTitle', pvhub: 'pvTitle', pantalla: 'pvTitle',
     panel: 'panel', menu: 'panel', clientmenu: 'panel', panelmenu: 'panel',
     freelook: 'freelook',
     freecam: 'freecam', freecamera: 'freecam',
@@ -4126,6 +4396,7 @@
     keys: 'keystrokes', keystrokes: 'keystrokes',
     noweather: 'noWeather', weather: 'noWeather',
     fullbright: 'fullBright', bright: 'fullBright', brightness: 'fullBright',
+    fpsturbo: 'fpsTurbo', turbo: 'fpsTurbo', turbofps: 'fpsTurbo',
     leafwind: 'leafWind', leaves: 'leafWind', foliage: 'leafWind',
     pat: 'patPat', patpat: 'patPat',
     ping: 'pingCounter', pingcounter: 'pingCounter',
@@ -4149,11 +4420,12 @@
     distanceNameTags: 'distanceNameTags', fpsCounter: 'fpsCounter', freelook: 'freelook', freecam: 'freecam',
     guiPatch: 'guiPatch', handSway: 'handSway', betterPlayerLayers: 'betterPlayerLayers', firstPerson: 'firstPerson',
     healthNameTags: 'healthNameTags', blockHighlight: 'blockHighlight', itemPhysics: 'itemPhysics',
-    keystrokes: 'keystrokes', noWeather: 'noWeather', fullBright: 'fullBright', leafWind: 'leafWind', patPat: 'patPat', duckMobs: 'duckMobs', crittersMobs: 'crittersMobs', allayPets: 'allayPets',
+    keystrokes: 'keystrokes', noWeather: 'noWeather', fullBright: 'fullBright', fpsTurbo: 'fpsTurbo', leafWind: 'leafWind', patPat: 'patPat', duckMobs: 'duckMobs', crittersMobs: 'crittersMobs', allayPets: 'allayPets',
     horror: 'horror', terror: 'horror', spooky: 'horror', herobrine: 'horror', dweller: 'horror',
     headLag: 'headLag',
     freshAnims: 'freshAnims',
     menuHub: 'menuHub',
+    pvTitle: 'pvTitle',
     pingCounter: 'pingCounter', titanTiny: 'titanTiny', vanillaAnimations: 'vanillaAnimations',
     waypoints: 'waypoints', zoom: 'zoom'
   });
@@ -4319,7 +4591,7 @@
       const key = resolveCommandModule(args[0]);
       if (!key) {
         push(t('commandToggleUsage'), 'error');
-      } else if (key.startsWith('experimental') && experimentalTierOk !== true) {
+      } else if (expGated(key) && experimentalTierOk !== true) {
         push(t('experimentalLockedToast'), 'error');
         respondClientCommand(requestId, response);
         return;
@@ -4773,6 +5045,29 @@
     }));
   }
 
+  function sendFpsTurboConfig(enabled = settings.fpsTurbo) {
+    document.dispatchEvent(new CustomEvent('minifeather:fpsturbo-config', {
+      detail: JSON.stringify({ enabled: !!enabled })
+    }));
+  }
+
+  function initFpsTurboModule() {
+    registerModule('fpsTurbo', () => createLifecycle({
+      enable() {
+        sendFpsTurboConfig(true);
+      },
+      disable() {
+        sendFpsTurboConfig(false);
+      },
+      refresh() {
+        sendFpsTurboConfig(MODULES.get('fpsTurbo')?.enabled === true);
+      },
+      destroy() {
+        sendFpsTurboConfig(false);
+      }
+    }));
+  }
+
   function sendFullBrightConfig(enabled = settings.fullBright) {
     const value = Number(settings.fullBrightFloor);
     const floor = Number.isFinite(value) ? Math.max(0, Math.min(0.35, value)) : 0.16;
@@ -5069,6 +5364,29 @@
     }));
   }
 
+  function sendPvTitleConfig(enabled = settings.pvTitle) {
+    document.dispatchEvent(new CustomEvent('minifeather:pvtitle-config', {
+      detail: JSON.stringify({ enabled: !!enabled })
+    }));
+  }
+
+  function initPvTitleModule() {
+    registerModule('pvTitle', () => createLifecycle({
+      enable() {
+        sendPvTitleConfig(true);
+      },
+      disable() {
+        sendPvTitleConfig(false);
+      },
+      refresh() {
+        sendPvTitleConfig(MODULES.get('pvTitle')?.enabled === true);
+      },
+      destroy() {
+        sendPvTitleConfig(false);
+      }
+    }));
+  }
+
   function sendFreshAnimsConfig(enabled = settings.freshAnims) {
     document.dispatchEvent(new CustomEvent('minifeather:freshanims-config', {
       detail: JSON.stringify({ enabled: !!enabled })
@@ -5326,9 +5644,9 @@
     document.dispatchEvent(new CustomEvent('minifeather:waterstyle-config', {
       detail: JSON.stringify({
         enabled: !!enabled,
-        alpha: Number(settings.waterStyleAlpha ?? 0.12),
+        alpha: Number(settings.waterStyleAlpha ?? 0.72),
         tintMix: Number(settings.waterStyleTintMix ?? 0.85),
-        waveScale: Number(settings.waterStyleWaveScale ?? 2.0),
+        waveScale: Number(settings.waterStyleWaveScale ?? 1.25),
         acrylic: Number(settings.waterStyleAcrylic ?? 0.55),
         caustics: Number(settings.waterStyleCaustics ?? 0.8),
         still: Number(settings.waterStyleStill ?? 0.0)
@@ -7625,7 +7943,7 @@
   }
 
   function renderFavoritesPage() {
-    const modules = getModuleIndex().filter(entry => favoriteModules.has(entry.key));
+    const modules = getModuleIndex().filter(entry => favoriteModules.has(entry.key) && expAllowed(entry.key));
     if (!modules.length) {
       return `
         <div class="mf-card" style="padding:34px;text-align:center;">
@@ -7723,6 +8041,7 @@
       const seen = new Set();
     const entries = [];
     for (const item of getModuleIndex()) {
+      if (!expAllowed(item.key)) continue;
       if (seen.has(item.key)) continue;
       seen.add(item.key);
       entries.push(item);
@@ -7930,6 +8249,7 @@
       if (input) { input.checked = !input.checked; input.dispatchEvent(new Event('change', { bubbles:true })); }
       else {
         const next = !settings[key];
+        if (next && expGated(key) && experimentalTierOk !== true) return;
         if (next && !(await requestModuleRiskAcceptance(key))) return;
         settings[key] = next; guiSettings[key] = settings[key]; saveSettings(true); applyGuiSettings();
         renderCurrentPageContent();
@@ -7993,7 +8313,7 @@
 
   function renderDashboardPage() {
     const profileCard = renderPerformanceProfileCard();
-    let modules = getModuleIndex();
+    let modules = getModuleIndex().filter(entry => expAllowed(entry.key));
     if (activeCategory !== 'all') {
       modules = modules.filter(entry => (entry.tags || []).includes(activeCategory));
     }
@@ -8133,16 +8453,6 @@
               t('distanceNameTagsDesc')
             )}
             ${renderToggle(
-              'patPat',
-              t('patPat'),
-              t('patPatDesc')
-            )}
-            ${renderToggle(
-              'duckMobs',
-              t('duckMobs'),
-              t('duckMobsDesc')
-            )}
-            ${renderToggle(
               'crittersMobs',
               t('crittersMobs'),
               t('crittersMobsDesc')
@@ -8168,6 +8478,11 @@
               t('fullBrightDesc')
             )}
             ${renderToggle(
+              'fpsTurbo',
+              t('fpsTurbo'),
+              t('fpsTurboDesc')
+            )}
+            ${renderToggle(
               'leafWind',
               t('leafWind'),
               t('leafWindDesc')
@@ -8182,34 +8497,6 @@
               t('shineAmbience'),
               t('shineAmbienceDesc')
             )}
-            ${renderToggle(
-              'horror',
-              t('horror'),
-              t('horrorDesc')
-            )}
-            <div class="mf-horror-opts" style="display:grid;gap:6px;margin:2px 0 10px;padding:10px;background:var(--mf-bg2,#161320);border:1px solid var(--mf-border,#2b2440);border-radius:8px">
-              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
-                <span>${t('horrorPreset')}</span>
-                <select id="mf-horror-preset" class="mf-input" style="width:100%">
-                  <option value="herobrine" ${settings.horrorPreset === 'herobrine' ? 'selected' : ''}>${t('horrorPresetHerobrine')}</option>
-                  <option value="broken" ${settings.horrorPreset === 'broken' ? 'selected' : ''}>${t('horrorPresetBroken')}</option>
-                  <option value="dweller" ${settings.horrorPreset === 'dweller' ? 'selected' : ''}>${t('horrorPresetDweller')}</option>
-                  <option value="weeping" ${settings.horrorPreset === 'weeping' ? 'selected' : ''}>${t('horrorPresetWeeping')}</option>
-                </select>
-              </label>
-              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
-                <span>${t('horrorIntensity')}</span>
-                <select id="mf-horror-intensity" class="mf-input" style="width:100%">
-                  <option value="chill" ${settings.horrorIntensity === 'chill' ? 'selected' : ''}>${t('horrorIntensityChill')}</option>
-                  <option value="normal" ${settings.horrorIntensity === 'normal' ? 'selected' : ''}>${t('horrorIntensityNormal')}</option>
-                  <option value="nightmare" ${settings.horrorIntensity === 'nightmare' ? 'selected' : ''}>${t('horrorIntensityNightmare')}</option>
-                </select>
-              </label>
-              <label style="display:flex;align-items:center;gap:8px;font-size:11px;opacity:.9;cursor:pointer">
-                <input type="checkbox" id="mf-horror-safe" ${settings.horrorSafeMode !== false ? 'checked' : ''}>
-                <span>${t('horrorSafeMode')}</span>
-              </label>
-            </div>
             ${experimentalTierOk ? renderToggle(
               'experimentalGrassFlowers',
               t('experimentalGrassFlowersTitle'),
@@ -8578,6 +8865,65 @@
             }).join('')}
           </div>
         </div>
+        <div class="mf-card">
+          <div class="mf-card-title">🧸 ${escapeHtml(t('expToysTitle'))}</div>
+          <div style="font-size:11px;color:#7c828a;margin-bottom:10px;line-height:1.5;">${escapeHtml(t('expToysDesc'))}</div>
+          <div class="mf-toggle-grid">
+            ${renderToggle(
+              'horror',
+              t('horror'),
+              t('horrorDesc')
+            )}
+            <div class="mf-horror-opts" style="display:grid;gap:6px;margin:2px 0 10px;padding:10px;background:var(--mf-bg2,#161320);border:1px solid var(--mf-border,#2b2440);border-radius:8px">
+              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
+                <span>${t('horrorPreset')}</span>
+                <select id="mf-horror-preset" class="mf-input" style="width:100%">
+                  <option value="herobrine" ${settings.horrorPreset === 'herobrine' ? 'selected' : ''}>${t('horrorPresetHerobrine')}</option>
+                  <option value="broken" ${settings.horrorPreset === 'broken' ? 'selected' : ''}>${t('horrorPresetBroken')}</option>
+                  <option value="dweller" ${settings.horrorPreset === 'dweller' ? 'selected' : ''}>${t('horrorPresetDweller')}</option>
+                  <option value="weeping" ${settings.horrorPreset === 'weeping' ? 'selected' : ''}>${t('horrorPresetWeeping')}</option>
+                </select>
+              </label>
+              <label style="display:grid;gap:2px;font-size:11px;opacity:.9">
+                <span>${t('horrorIntensity')}</span>
+                <select id="mf-horror-intensity" class="mf-input" style="width:100%">
+                  <option value="chill" ${settings.horrorIntensity === 'chill' ? 'selected' : ''}>${t('horrorIntensityChill')}</option>
+                  <option value="normal" ${settings.horrorIntensity === 'normal' ? 'selected' : ''}>${t('horrorIntensityNormal')}</option>
+                  <option value="nightmare" ${settings.horrorIntensity === 'nightmare' ? 'selected' : ''}>${t('horrorIntensityNightmare')}</option>
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:11px;opacity:.9;cursor:pointer">
+                <input type="checkbox" id="mf-horror-safe" ${settings.horrorSafeMode !== false ? 'checked' : ''}>
+                <span>${t('horrorSafeMode')}</span>
+              </label>
+            </div>
+            ${renderToggle(
+              'duckMobs',
+              t('duckMobs'),
+              t('duckMobsDesc')
+            )}
+            ${renderToggle(
+              'patPat',
+              t('patPat'),
+              t('patPatDesc')
+            )}
+            ${renderToggle(
+              'idlePlayerBot',
+              t('idlePlayerBot'),
+              t('idlePlayerBotDesc')
+            )}
+            ${renderToggle(
+              'rhythmParkour',
+              t('rhythmParkour'),
+              t('rhythmParkourDescShort')
+            )}
+            ${renderToggle(
+              'pvTitle',
+              t('pvTitle'),
+              t('pvTitleDesc')
+            )}
+          </div>
+        </div>
         ${renderRealisticPlayerControls()}
         ${renderRealisticCustomControls()}
         <div class="mf-card" id="mf-realistic-wetness-section">
@@ -8711,12 +9057,12 @@
           <div class="mf-card-title">Water Style</div>
           <div class="mf-muted" style="margin-bottom:8px;font-size:11px;">agua clara con tinte verdoso + olas y destello del sol siempre activos (la lava queda intacta). para REFLEJOS del mundo en el agua enciende &quot;water shaders&quot; en los gr&aacute;ficos del juego &mdash; el tinte los conserva</div>
           <div class="mf-toggle-grid">
-            ${renderToggle('waterStyle', 'water style', 'agua 100% transparente con tinte verdoso')}
+            ${renderToggle('waterStyle', 'water style', 'agua translúcida con oleaje real, cáusticas y destello del sol')}
           </div>
           <div class="mf-shader-strength" style="margin-bottom:10px;margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">opacidad</span>
-            <input id="mf-ws-alpha" type="range" min="0" max="0.9" step="0.02" value="${Number(settings.waterStyleAlpha ?? 0.12)}">
-            <span id="mf-ws-alpha-value">${Math.round(Number(settings.waterStyleAlpha ?? 0.12) * 100)}%</span>
+            <input id="mf-ws-alpha" type="range" min="0" max="0.9" step="0.02" value="${Number(settings.waterStyleAlpha ?? 0.72)}">
+            <span id="mf-ws-alpha-value">${Math.round(Number(settings.waterStyleAlpha ?? 0.72) * 100)}%</span>
           </div>
           <div class="mf-shader-strength">
             <span style="min-width:90px;font-size:12px;">tinte</span>
@@ -8725,8 +9071,8 @@
           </div>
           <div class="mf-shader-strength" style="margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">ondas</span>
-            <input id="mf-ws-wave" type="range" min="1" max="4" step="0.1" value="${Number(settings.waterStyleWaveScale ?? 2.0)}">
-            <span id="mf-ws-wave-value">${Number(settings.waterStyleWaveScale ?? 2.0).toFixed(1)}&times;</span>
+            <input id="mf-ws-wave" type="range" min="1" max="4" step="0.1" value="${Number(settings.waterStyleWaveScale ?? 1.25)}">
+            <span id="mf-ws-wave-value">${Number(settings.waterStyleWaveScale ?? 1.25).toFixed(1)}&times;</span>
           </div>
           <div class="mf-shader-strength" style="margin-top:10px;">
             <span style="min-width:90px;font-size:12px;">acr&iacute;lico</span>
@@ -9483,7 +9829,7 @@
           <div class="mf-settings-row">
             <span class="mf-settings-label">${t('panelScale')}</span>
             <div style="display:flex;align-items:center;gap:8px;">
-              <input id="mf-panel-scale" type="range" min="50" max="120" step="1" value="${clampPanelScale(settings.panelScale)}" style="width:150px;">
+              <input id="mf-panel-scale" type="range" min="25" max="500" step="1" value="${clampPanelScale(settings.panelScale)}" style="width:150px;">
               <span id="mf-panel-scale-value" style="min-width:42px;font-variant-numeric:tabular-nums;color:var(--mf-sub);">${clampPanelScale(settings.panelScale)}%</span>
             </div>
           </div>
@@ -9599,7 +9945,7 @@
   function forceExperimentalOff() {
     let changed = false;
     for (const k of NSB_BOOLEAN_KEYS) {
-      if (k.startsWith('experimental') && settings[k]) {
+      if (expGated(k) && settings[k]) {
         settings[k] = false;
         guiSettings[k] = false;
         changed = true;
@@ -9850,7 +10196,8 @@
   function renderSearchResults(query) {
     const needle = query.trim().toLowerCase();
     const matches = getModuleIndex().filter(entry =>
-      entry.title.toLowerCase().includes(needle) || entry.desc.toLowerCase().includes(needle)
+      expAllowed(entry.key) &&
+      (entry.title.toLowerCase().includes(needle) || entry.desc.toLowerCase().includes(needle))
     );
     if (!matches.length) {
       return `<div class="mf-page-stack"><div class="mf-card"><div class="mf-muted">${t('searchNoResults')}</div></div></div>`;
@@ -10013,6 +10360,7 @@
       panel.id = 'mf-gui';
       document.body.appendChild(panel);
       renderGUI();
+      applyPanelScale();
     }
   }
 
@@ -10633,7 +10981,7 @@
       { kind: 'focus', sel: '#mf-gui-search', title: L.searchTitle, body: L.searchBody },
       { kind: 'click', sel: '.mf-feather-category[data-category="all"]', title: L.catTitle, body: L.catBody },
       { kind: 'toggle', key: toggleKey, title: L.toggleTitle, body: L.toggleBody },
-      { kind: 'info', sel: '.mf-feather-icon-tabs', title: L.mapTitle, body: L.mapBody },
+      { kind: 'info', sel: '.sod-nav', title: L.mapTitle, body: L.mapBody },
       { kind: 'click', sel: `[data-mf-profile="${perfProfile}"]`, title: L.perfTitle, body: L.perfBody },
       { kind: 'click', sel: '[data-page="shaders"]', title: L.shadersTabTitle, body: L.shadersTabBody },
       { kind: 'click', sel: '[data-page="render"]', title: L.animsTabTitle, body: L.animsTabBody },
@@ -11026,6 +11374,12 @@
       const key = String(payload.key);
       if (!NSB_BOOLEAN_KEYS.includes(key)) return;
       const enabled = payload.enabled !== false;
+      if (enabled && expGated(key) && experimentalTierOk !== true) {
+        document.dispatchEvent(new CustomEvent('minifeather:nsb-state-data', {
+          detail: nsbStatePayload()
+        }));
+        return;
+      }
       if (key === 'freecam' && enabled && !requestFreecamAccess()) {
         showFreecamDenied();
         document.dispatchEvent(new CustomEvent('minifeather:nsb-state-data', {
@@ -13180,7 +13534,7 @@
         input.dispatchEvent(new Event('change', { bubbles: true }));
       });
       input.addEventListener('change', async () => {
-        if (input.checked && key.startsWith('experimental') && experimentalTierOk !== true) {
+        if (input.checked && expGated(key) && experimentalTierOk !== true) {
           input.checked = false;
           const state = label.querySelector('.mf-feature-state');
           if (state) {
@@ -14263,7 +14617,7 @@
     sendHalloweenThemeConfig();
     if (experimentalTierOk === false) {
       for (const k of NSB_BOOLEAN_KEYS) {
-        if (k.startsWith('experimental')) { settings[k] = false; guiSettings[k] = false; }
+        if (expGated(k)) { settings[k] = false; guiSettings[k] = false; }
       }
     }
     enforceFirstPersonCompatibility();
@@ -14277,6 +14631,7 @@
     setModuleEnabled('menuHub', settings.menuHub);
     // dispatch directo aunque el lifecycle no cambie de estado: el hub relee language
     sendMenuHubConfig(settings.menuHub);
+    setModuleEnabled('pvTitle', settings.pvTitle);
     setModuleEnabled('discord', settings.rebrand && settings.discord);
     setModuleEnabled('keystrokes', settings.keystrokes);
     setModuleEnabled('fpsCounter', settings.fpsCounter);
@@ -14304,6 +14659,7 @@
     setModuleEnabled('itemPhysics', settings.itemPhysics);
     setModuleEnabled('noWeather', settings.noWeather);
     setModuleEnabled('fullBright', settings.fullBright);
+    setModuleEnabled('fpsTurbo', settings.fpsTurbo);
     sendDeferredConfig();
     sendAntiTearConfig();
     setModuleEnabled('waterStyle', settings.waterStyle);
@@ -14999,6 +15355,7 @@
     initAllayPetsModule();
     initGifChatModule();
     initNoWeatherModule();
+    initFpsTurboModule();
     initFullBrightModule();
     initVanillaAnimationsModule();
     initPlayerAnimsModule();
@@ -15016,6 +15373,7 @@
     initLocalGamesModule();
     initGuiPatchModule();
     initMenuHubModule();
+    initPvTitleModule();
     initCustomShaderModule();
     initWaterStyleModule();
     initRainbowModule();
@@ -15218,6 +15576,26 @@
       settings.panelBackgroundColor = normalizePanelColor(settings.panelBackgroundColor, DEFAULT_SETTINGS.panelBackgroundColor);
       settings.panelScale = clampPanelScale(settings.panelScale);
       settings.pageZoomEnabled = settings.pageZoomEnabled !== false;
+      // water style ON por defecto: el agua vainilla plana es lo que todo el
+      // mundo llama "agua de temu". migración una sola vez para configs viejas
+      // guardadas con false (y alpha 0.12 → 0.72, casi invisible); quien la
+      // apague después, se queda apagada.
+      try {
+        if (!localStorage.getItem('mf_waterstyle_on_migrated')) {
+          localStorage.setItem('mf_waterstyle_on_migrated', '1');
+          settings.waterStyle = true;
+          if (Number(settings.waterStyleAlpha) === 0.12) settings.waterStyleAlpha = 0.72;
+        }
+        // oleaje calmado (marea, no hervidor): el 2.0 era el default de la
+        // etapa "tormenta"; si el usuario no lo cambió a mano, baja a 1.25
+        if (!localStorage.getItem('mf_waterstyle_calm_migrated')) {
+          localStorage.setItem('mf_waterstyle_calm_migrated', '1');
+          if (Number(settings.waterStyleWaveScale) === 2.0) {
+            settings.waterStyleWaveScale = 1.25;
+            saveSettings(true);
+          }
+        }
+      } catch (_) {}
       applyPanelScale();
       guiSettings = {
         ...settings,

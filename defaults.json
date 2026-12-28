@@ -4,6 +4,7 @@
     "rebrand": true,
     "classicTitle": false,
     "menuHub": false,
+    "pvTitle": false,
     "supportAds": false,
     "startupAnimation": true,
     "discord": true,
@@ -59,6 +60,7 @@
     "itemPhysics": true,
     "noWeather": false,
     "fullBright": false,
+    "fpsTurbo": false,
     "guiPatch": true,
     "blockHighlight": true,
     "blockHighlightColor": "#ffffff",
@@ -97,10 +99,10 @@
   "shaders": {
     "critterSkins": false,
     "antiTear": true,
-    "waterStyle": false,
-    "waterStyleAlpha": 0.12,
+    "waterStyle": true,
+    "waterStyleAlpha": 0.72,
     "waterStyleTintMix": 0.85,
-    "waterStyleWaveScale": 2.0,
+    "waterStyleWaveScale": 1.25,
     "waterStyleAcrylic": 0.55,
     "waterStyleCaustics": 0.8,
     "waterStyleStill": 0.0,
@@ -165,7 +167,7 @@
     "halloweenAnimations": true,
     "panelAccentColor": "#ef3b3b",
     "panelBackgroundColor": "#0e1115",
-    "panelScale": 68,
+    "panelScale": 100,
     "pageZoomEnabled": true
   },
   "experimental": {

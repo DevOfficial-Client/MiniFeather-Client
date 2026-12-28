@@ -802,6 +802,27 @@
     }
   }
 
+  // gate EXP: solo tiers mftester+ (100-9183); sin tier el bot no se auto-enciende
+  const MF_EXP_TIER = (() => {
+    let ok = null;
+    const KNOWN = { mfuser: 50, premium: 51, mftester: 100, dev: 201, mfdev: 201, mfowner: 201, mfdevgf: 9183 };
+    document.addEventListener('minifeather:accounts-data', (e) => {
+      let data = null;
+      try { data = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail; } catch (_) {}
+      if (!data || typeof data !== 'object') return;
+      let level = KNOWN[String(data.rank || '').trim().toLowerCase()];
+      if (!Number.isFinite(level)) level = Number(data.rankLevel);
+      if (!Number.isFinite(level)) level = 0;
+      const next = level >= 100 && level <= 9183;
+      if (next !== ok) {
+        ok = next;
+        if (!ok && state.enabled) enable(false);
+      }
+    });
+    try { document.dispatchEvent(new CustomEvent('minifeather:accounts-request', { detail: '{}' })); } catch (_) {}
+    return { locked: () => ok === false };
+  })();
+
   window.MF_SPIDER_BOT = {
 
     dispose() {
@@ -885,5 +906,9 @@
 
   void 0;
 
-  enable(true);
+  if (MF_EXP_TIER.locked()) {
+    try { console.info(TAG, 'bloqueado: módulo juguete (EXP, requiere rango tester)'); } catch (_) {}
+  } else {
+    enable(true);
+  }
 })();
