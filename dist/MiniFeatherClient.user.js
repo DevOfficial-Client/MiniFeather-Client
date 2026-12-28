@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MiniFeather Client (Mobile)
 // @namespace    devofficial-client
-// @version      4.19.0.20261228183418
+// @version      4.19.0.20261228183539
 // @updateURL    https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @downloadURL  https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @description  minifeather client for miniblox -- userscript for ios (userscripts app + safari), firefox android and desktop
@@ -14,12 +14,12 @@
 // ==/UserScript==
 /* minifeather client bundle (no extension)
  * version : 4.19.0
- * commit  : b547f5db8d4355ac35fa27afa35a591709c90a21
- * builtAt : 2026-12-28T18:35:19.131Z
+ * commit  : feb09b7a506bdab2f1d16f8467d8237c20cdbc67
+ * builtAt : 2026-12-28T18:37:14.211Z
  */
 (function () {
   "use strict";
-window.__MF_BUILD__={"version":"4.19.0","commit":"b547f5db8d4355ac35fa27afa35a591709c90a21","builtAt":"2026-12-28T18:35:19.131Z","pinned":true};
+window.__MF_BUILD__={"version":"4.19.0","commit":"feb09b7a506bdab2f1d16f8467d8237c20cdbc67","builtAt":"2026-12-28T18:37:14.211Z","pinned":true};
 
 /* ==== mf module: src/Core/CompatShim.js ==== */
 // minifeather compatshim. pretends to be chrome.* so the client feels at home outside an extension.
