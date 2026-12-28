@@ -28,13 +28,40 @@
     switchOff: 'css-xn09gj',
     switchLabel: 'css-2u65zn',
     switchKnob: 'css-t21ovp',
-    switchKnobOff: 'css-1q09e8j',
+    switchKnobOff: 'css-1q09e8',
     headerBox: 'css-1duvh47',
     headerStack: 'chakra-stack css-1fv4u62',
     headerTitleBox: 'chakra-stack css-k5u9cx',
     headerTitle: 'css-i381on',
     actionButton: 'chakra-button css-zab4iv'
   };
+
+  const style = document.createElement('style');
+  style.textContent = '[data-mf-nsb-hidden] { display:none !important }';
+
+  // Chakra generates classes per state. Read the live dialog before hiding it.
+  const switches = new Map();
+  function learnControls(content) {
+    for (const button of content.querySelectorAll('button[role="switch"][aria-checked]')) {
+      const label = button.querySelector('p');
+      const knob = button.querySelector('div');
+      if (!label || !knob) continue;
+      switches.set(button.getAttribute('aria-checked') === 'true', {
+        button: button.className, label: label.className, knob: knob.className,
+        text: label.textContent
+      });
+      const wrap = button.parentElement;
+      const row = wrap.parentElement;
+      const name = row?.firstElementChild?.querySelector('p');
+      if (name && !wrap.contains(name)) {
+        NATIVE.row = row.className;
+        NATIVE.rowLabelBox = name.parentElement.className;
+        NATIVE.rowLabel = name.className;
+        NATIVE.switchWrap = wrap.className;
+        NATIVE.rowStack = row.parentElement.className;
+      }
+    }
+  }
   const ICONS = {
     feather: `<rect x="9" y="2" width="6" height="1"></rect><rect x="8" y="3" width="8" height="1"></rect><rect x="7" y="4" width="10" height="1"></rect><rect x="6" y="5" width="12" height="1"></rect><rect x="5" y="6" width="14" height="1"></rect><rect x="4" y="7" width="16" height="1"></rect><rect x="3" y="8" width="18" height="1"></rect><rect x="3" y="9" width="6" height="1"></rect><rect x="2" y="10" width="4" height="1"></rect><rect x="2" y="11" width="3" height="1"></rect><rect x="1" y="12" width="3" height="1"></rect><rect x="1" y="13" width="2" height="1"></rect><rect x="0" y="14" width="2" height="1"></rect><rect x="0" y="15" width="2" height="1"></rect><rect x="1" y="16" width="2" height="1"></rect><rect x="2" y="17" width="3" height="1"></rect><rect x="3" y="18" width="4" height="1"></rect><rect x="4" y="19" width="6" height="1"></rect><rect x="6" y="20" width="8" height="1"></rect>`,
     home: `<rect x="4" y="10" width="16" height="1"></rect><rect x="5" y="9" width="14" height="1"></rect><rect x="6" y="8" width="12" height="1"></rect><rect x="7" y="7" width="10" height="1"></rect><rect x="8" y="6" width="8" height="1"></rect><rect x="9" y="5" width="6" height="1"></rect><rect x="10" y="4" width="4" height="1"></rect><rect x="4" y="11" width="16" height="1"></rect><rect x="5" y="12" width="14" height="8"></rect><rect x="7" y="14" width="4" height="6"></rect><rect x="13" y="14" width="4" height="4"></rect>`,
@@ -72,9 +99,9 @@
           title: 'Quick access',
           description: 'Opens the full MiniFeather panel on each section.',
           modules: [
-            { link: 'dashboard', linkLabel: 'Open' },
-            { link: 'settings', linkLabel: 'Open' },
-            { link: 'about', linkLabel: 'Open' }
+            { link: 'dashboard', label: 'Dashboard', linkLabel: 'Open' },
+            { link: 'settings', label: 'Settings', linkLabel: 'Open' },
+            { link: 'about', label: 'About MiniFeather', linkLabel: 'Open' }
           ]
         },
         {
@@ -101,6 +128,7 @@
             { key: 'cpsCounter', label: 'CPS counter' },
             { key: 'pingCounter', label: 'Ping counter' },
             { key: 'armorHud', label: 'Armor HUD' },
+            { key: 'roundMinimap', label: 'Round minimap' },
             { key: 'coordinates', label: 'Coordinates' },
             { key: 'guiPatch', label: 'GUI Patch' },
             { key: 'dynamicCrosshair', label: 'Dynamic crosshair' }
@@ -110,7 +138,7 @@
           title: 'Waypoints',
           description: 'Markers in the world.',
           modules: [
-            { link: 'waypoints', linkLabel: 'Configure' }
+            { link: 'waypoints', label: 'Waypoints', linkLabel: 'Configure' }
           ]
         }
       ]
@@ -167,7 +195,7 @@
           title: 'YouTube Music',
           description: 'In-game music player.',
           modules: [
-            { link: 'youtubeMusic', linkLabel: 'Open player' }
+            { link: 'youtubeMusic', label: 'Music player', linkLabel: 'Open player' }
           ]
         }
       ]
@@ -181,7 +209,7 @@
           description: 'Custom client shaders.',
           modules: [
             { key: 'customShader', label: 'Active shader' },
-            { link: 'shaders', linkLabel: 'Choose shader' }
+            { link: 'shaders', label: 'Shaders', linkLabel: 'Choose shader' }
           ]
         }
       ]
@@ -203,7 +231,7 @@
             { key: 'experimentalAnimatedItems', label: 'Animated Items' },
             { key: 'experimentalBetterAnimationCape', label: 'Better Animation Cape' },
             { key: 'experimentalPbr', label: 'PBR' },
-            { link: 'experimental', linkLabel: 'Levels and more' }
+            { link: 'experimental', label: 'Experimental', linkLabel: 'Levels and more' }
           ]
         }
       ]
@@ -216,7 +244,7 @@
           title: 'Skins and capes',
           description: 'Manage your own skins and capes.',
           modules: [
-            { link: 'cosmetics', linkLabel: 'Open' }
+            { link: 'cosmetics', label: 'Cosmetics', linkLabel: 'Open' }
           ]
         }
       ]
@@ -245,7 +273,7 @@
           title: 'Waypoints',
           description: 'Persistent markers in the world.',
           modules: [
-            { link: 'waypoints', linkLabel: 'Manage waypoints' }
+            { link: 'waypoints', label: 'Waypoints', linkLabel: 'Manage waypoints' }
           ]
         }
       ]
@@ -281,7 +309,7 @@
           title: 'Local worlds',
           description: 'Local servers and the global world.',
           modules: [
-            { link: 'world', linkLabel: 'Local worlds' },
+            { link: 'world', label: 'World', linkLabel: 'Local worlds' },
             { custom: 'global-world', label: 'Global World' }
           ]
         }
@@ -299,7 +327,7 @@
             { key: 'discord', label: 'Discord redirect' },
             { key: 'supportAds', label: 'Support ads' },
             { key: 'startupAnimation', label: 'Startup animation' },
-            { link: 'settings', linkLabel: 'More settings' }
+            { link: 'settings', label: 'Settings', linkLabel: 'More settings' }
           ]
         }
       ]
@@ -312,7 +340,7 @@
           title: 'MiniFeather Client',
           description: 'Unofficial extension for Miniblox. Full panel: Right Shift.',
           modules: [
-            { link: 'about', linkLabel: 'View full info' }
+            { link: 'about', label: 'About MiniFeather', linkLabel: 'View full info' }
           ]
         }
       ]
@@ -333,10 +361,10 @@
   }
 
   function sendToggle(key, enabled) {
+    state.settings[key] = enabled;
     document.dispatchEvent(new CustomEvent('minifeather:nsb-toggle', {
       detail: JSON.stringify({ key, enabled })
     }));
-    state.settings[key] = enabled;
   }
 
   function openPanel(page) {
@@ -355,7 +383,7 @@
     if (!payload || typeof payload !== 'object') return;
     state.settings = { ...state.settings, ...(payload.settings || {}) };
     state.ready = true;
-    renderActiveTab();
+    document.querySelectorAll('#mf-native-settings-panel [data-mf-key]').forEach(row => row.__mfPaint?.());
   }
 
   function isModuleEnabled(key) {
@@ -383,16 +411,16 @@
 
     function paint() {
       const on = isModuleEnabled(entry.key);
-      btn.className = on ? NATIVE.switchOn : NATIVE.switchOff;
-      btn.setAttribute('aria-checked', on ? 'true' : 'false');
-      const txt = document.createElement('p');
-      txt.className = NATIVE.switchLabel;
-      txt.textContent = on ? 'Enabled' : 'Disabled';
+      btn.setAttribute('aria-checked', String(on));
+      btn.setAttribute('aria-label', entry.label);
+      const sample = switches.get(on);
+      btn.className = sample?.button || (on ? NATIVE.switchOn : NATIVE.switchOff);
+      const text = document.createElement('p');
+      text.className = sample?.label || NATIVE.switchLabel;
+      text.textContent = sample?.text || (on ? 'Enabled' : 'Disabled');
       const knob = document.createElement('div');
-      knob.className = on ? NATIVE.switchKnob : NATIVE.switchKnobOff;
-      btn.textContent = '';
-      btn.appendChild(txt);
-      btn.appendChild(knob);
+      knob.className = sample?.knob || (on ? NATIVE.switchKnob : NATIVE.switchKnobOff);
+      btn.replaceChildren(text, knob);
     }
 
     paint();
@@ -540,24 +568,31 @@
   function activateTab(tabButton) {
     const dialog = dialogOf(tabButton);
     if (!dialog) return;
-    for (const t of dialog.querySelectorAll('button.chakra-stack')) {
-      t.classList.remove(NATIVE.tabButtonActive);
+    const content = nativeContentPanel(dialog);
+    if (!content) return;
+    learnControls(content);
+    const selected = tabButton.parentElement.querySelector('button.' + NATIVE.tabButtonActive + ':not([data-mf-native-tab])');
+    if (selected) {
+      selected.dataset.mfPreviousClass = selected.className;
+      selected.className = NATIVE.tabButton;
     }
-    tabButton.classList.add(NATIVE.tabButtonActive);
-
+    for (const t of dialog.querySelectorAll('[data-mf-native-tab]')) {
+      t.className = t === tabButton ? 'chakra-stack ' + NATIVE.tabButtonActive : NATIVE.tabButton;
+      t.setAttribute('aria-pressed', String(t === tabButton));
+    }
     state.activeTabId = tabButton.dataset.mfTabId;
     let container = dialog.querySelector('#mf-native-settings-panel');
-    const content = nativeContentPanel(dialog);
-    if (!container && content) {
+    if (!container) {
       container = document.createElement('div');
       container.id = 'mf-native-settings-panel';
       container.className = NATIVE.contentStack;
       content.parentElement.insertBefore(container, content.nextSibling);
     }
-    if (content) content.style.display = 'none';
+    content.setAttribute('data-mf-nsb-hidden', '');
     if (container) {
       container.style.display = '';
       renderActiveTab();
+      container.scrollTop = 0;
     }
     requestState();
   }
@@ -567,6 +602,7 @@
     btn.className = NATIVE.tabButton;
     btn.dataset.mfNativeTab = 'minifeather';
     btn.dataset.mfTabId = tab.id;
+    btn.setAttribute('aria-pressed', 'false');
     btn.type = 'button';
 
     const iconBox = document.createElement('div');
@@ -587,12 +623,26 @@
     return btn;
   }
 
+  function restoreSelection(dialog) {
+    for (const button of dialog.querySelectorAll('[data-mf-previous-class]')) {
+      button.className = button.dataset.mfPreviousClass;
+      delete button.dataset.mfPreviousClass;
+    }
+  }
+
   function hideMfPanel(dialog) {
+    restoreSelection(dialog);
     const container = dialog.querySelector('#mf-native-settings-panel');
     if (container) container.style.display = 'none';
+    dialog.querySelectorAll('[data-mf-nsb-hidden]').forEach(el => el.removeAttribute('data-mf-nsb-hidden'));
     for (const t of dialog.querySelectorAll('[data-mf-native-tab]')) {
-      t.classList.remove(NATIVE.tabButtonActive);
+      t.className = NATIVE.tabButton;
+      t.setAttribute('aria-pressed', 'false');
     }
+  }
+
+  function onNativeClick(event) {
+    hideMfPanel(dialogOf(event.currentTarget));
   }
 
   function injectTabsIntoDialog(dialog) {
@@ -610,22 +660,22 @@
       if (!(tabCount >= 7 && switches >= 3)) return;
     }
 
+    const initial = nativeContentPanel(dialog);
+    if (initial) learnControls(initial);
     dialog.dataset.mfNsbInjected = 'true';
     for (const tab of TABS) {
       bar.appendChild(makeTabButton(tab));
     }
     for (const nativeTab of [...bar.querySelectorAll('button.chakra-stack')]) {
       if (nativeTab.dataset.mfNativeTab) continue;
-      nativeTab.addEventListener('click', () => hideMfPanel(dialog), true);
+      nativeTab.addEventListener('click', onNativeClick, true);
     }
     if (state.modalObserver) state.modalObserver.disconnect();
     state.modalObserver = new MutationObserver(() => {
       const container = dialog.querySelector('#mf-native-settings-panel');
       if (!container || container.style.display === 'none') return;
       const content = nativeContentPanel(dialog);
-      if (content && content.style.display !== 'none' && container.isConnected) {
-        content.style.display = 'none';
-      }
+      content?.setAttribute('data-mf-nsb-hidden', '');
     });
     state.modalObserver.observe(dialog, { childList: true, subtree: true });
   }
@@ -654,6 +704,8 @@
   }
 
   function start() {
+    if (state.destroyed) return;
+    document.head.appendChild(style);
     state.bodyObserver = new MutationObserver(scanForDialogs);
     state.bodyObserver.observe(document.body, { childList: true, subtree: true });
     scanForDialogs();
@@ -674,11 +726,15 @@
 
   function destroy() {
     state.destroyed = true;
+    style.remove();
+    restoreSelection(document);
+    document.querySelectorAll('[data-mf-nsb-hidden]').forEach(el => el.removeAttribute('data-mf-nsb-hidden'));
     state.bodyObserver?.disconnect();
     state.modalObserver?.disconnect();
     if (nsbScanTimer) { clearTimeout(nsbScanTimer); nsbScanTimer = 0; }
     if (state.requestTimer) clearInterval(state.requestTimer);
     document.removeEventListener('minifeather:nsb-state-data', onStateData);
+    document.querySelectorAll('[data-mf-nsb-injected] button.chakra-stack').forEach(btn => btn.removeEventListener('click', onNativeClick, true));
     document.querySelectorAll('#mf-native-settings-panel').forEach(el => el.remove());
     document.querySelectorAll('[data-mf-native-tab]').forEach(el => el.remove());
     for (const dialog of document.querySelectorAll('[role=dialog]')) delete dialog.dataset.mfNsbInjected;

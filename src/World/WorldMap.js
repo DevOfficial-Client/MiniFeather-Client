@@ -2,10 +2,15 @@
     'use strict';
 
     let mfStrings = {};
-    function tr(key, fallback = key) { return mfStrings[key] || fallback; }
+    let language = 'en';
+    function tr(key, fallback = key) {
+        const value = mfStrings[key];
+        return typeof value === 'string' ? value : value?.[language] || value?.en || fallback;
+    }
     function onLanguageConfig(event) {
         try {
             const data = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
+            language = data?.language || language;
             if (data?.strings && typeof data.strings === 'object') mfStrings = data.strings;
             if (state?.overlay) {
                 state.overlay.querySelector('[data-mf-worldmap-title]')?.replaceChildren(document.createTextNode(tr('worldMap', 'World Map')));
@@ -23,16 +28,11 @@
 
     const CONFIG = {
         toggleKey: 'KeyU',
-        heightColors: [
-            '#1a3a5c', '#2a5a8c', '#3a7acc', '#c2b280',
-            '#5a8f3a', '#3a7a2a', '#6b5a3a', '#7d7d7d',
-            '#9d9d9d', '#f0f0f0'
-        ],
         blockPixelSize: 4,
         liveScanRadius: 12,
         mapCanvasSize: 1024,
         maxCachedServers: 5,
-        maxChunksPerServer: 500
+        maxChunksPerServer: 4096
     };
 
     const BLOCK_NAME_COLORS = {
@@ -339,77 +339,24 @@
         potted_warped_fungus: '#205060', potted_warped_roots: '#306070',
     };
 
-    let _blockRegistry = null;
-    let _stateIdColorCache = new Map();
-
-    function getBlockRegistry(world) {
-        if (_blockRegistry) return _blockRegistry;
-        try {
-            const worldProto2 = getWorldProto2(world);
-            const chunk = worldProto2.getChunkByID.call(world, 0, 0);
-            if (!chunk?.cells?.[0]) return null;
-            const cell = chunk.cells[0];
-            const cellProto = Object.getPrototypeOf(cell);
-            const getSrc = cellProto.get.toString();
-            const match = getSrc.match(/fromBlockStateId/);
-            if (match) {
-                const fromFn = cellProto.get.toString().match(/(\w+)\.fromBlockStateId/);
-                if (fromFn) {
-                    const regName = fromFn[1];
-                    _blockRegistry = eval(regName);
-                }
-            }
-        } catch (_) {}
-        return _blockRegistry;
-    }
-
-    function resolveStateIdToBlockName(world, stateId) {
-        if (stateId === 0) return 'air';
-        const reg = getBlockRegistry(world);
-        if (!reg) return null;
-        try {
-            const state = reg.fromBlockStateId(stateId);
-            return state?.getBlock?.()?.name || null;
-        } catch (_) {
-            return null;
-        }
-    }
-
-    function stateIdToColor(world, stateId, fallbackY) {
-        if (stateId === 0) return heightToColor(fallbackY);
-
-        if (_stateIdColorCache.has(stateId)) {
-            return _stateIdColorCache.get(stateId);
-        }
-
-        const name = resolveStateIdToBlockName(world, stateId);
-        let color = null;
-
-        if (name) {
-            if (BLOCK_NAME_COLORS[name] !== undefined) {
-                color = BLOCK_NAME_COLORS[name];
-            } else {
-                const baseName = name.replace(/_(bricks?|stairs|slab|wall|fence|door)$/, '');
-                if (BLOCK_NAME_COLORS[baseName] !== undefined) {
-                    color = BLOCK_NAME_COLORS[baseName];
-                }
-            }
-        }
-
-        if (!color) {
-            color = heightToColor(fallbackY);
-        }
-
-        if (_stateIdColorCache.size < 2000) {
-            _stateIdColorCache.set(stateId, color);
-        }
-
-        return color;
+    const colors = new WeakMap();
+    function surfaceColor(block) {
+        if (colors.has(block)) return colors.get(block);
+        const name = String(block.name || block.registryName || block.idName || block.type || '')
+            .toLowerCase().replace(/^.*:/, '').replace(/^(flowing|still)_/, '');
+        const base = name.replace(/_(bricks?|stairs|slab|wall|fence|door)$/, '');
+        const hex = BLOCK_NAME_COLORS[name] ?? BLOCK_NAME_COLORS[base] ?? '#888783';
+        const rgb = /^(air|void_air|cave_air|barrier|structure_void)$/.test(name)
+            ? -1 : parseInt(hex.slice(1), 16);
+        colors.set(block, rgb);
+        return rgb;
     }
 
     const state = {
         open: false,
-        everOpened: false,
+        cursor: 0,
+        pending: null,
+        world: null,
         overlay: null,
         canvas: null,
         ctx: null,
@@ -424,6 +371,8 @@
         currentServerKey: null,
         currentDimensionId: 0,
         snapshot: null,
+        terrain: null,
+        grid: false,
         snapshotDirty: true,
         wpCache: null,
         wpCacheAt: 0
@@ -458,18 +407,6 @@
         }
 
         return null;
-    }
-
-    function getWorldProto2(world) {
-        let proto = Object.getPrototypeOf(world);
-        for (let i = 0; i < 5; i++) {
-            if (typeof proto?.isChunkLoaded === 'function' &&
-                typeof proto?.getChunkByID === 'function') {
-                return proto;
-            }
-            proto = Object.getPrototypeOf(proto);
-        }
-        return Object.getPrototypeOf(Object.getPrototypeOf(world));
     }
 
     function getServerKey(game) {
@@ -508,7 +445,7 @@
     function getOrCreateCache() {
         let serverCache = state.serverCaches.get(state.currentServerKey);
         if (!serverCache) {
-            if (state.serverCaches.size >= 8) {
+            if (state.serverCaches.size >= CONFIG.maxCachedServers) {
                 let oldestKey = null, oldestAt = Infinity;
                 for (const [k, v] of state.serverCaches) {
                     const at = v.__mfAt || 0;
@@ -532,136 +469,104 @@
         return dimCache;
     }
 
-    function getChunkHeightMap(world, worldProto2, cx, cz) {
-        const chunk = worldProto2.getChunkByID.call(world, cx, cz);
-        if (!chunk || !chunk.cells) return null;
-
-        const heights = new Int16Array(256);
-        const blockTypes = new Uint16Array(256);
-
-        for (let colX = 0; colX < 16; colX++) {
-            for (let colZ = 0; colZ < 16; colZ++) {
-                let topY = -1;
-                let topStateId = 0;
-
-                for (let cellIdx = chunk.cells.length - 1; cellIdx >= 0; cellIdx--) {
-                    const cell = chunk.cells[cellIdx];
-                    if (!cell || !cell.bitArray) continue;
-
-                    const yBase = cell.yBase;
-
-                    for (let y = 15; y >= 0; y--) {
-                        const realY = yBase + y;
-                        if (realY < 0) break;
-
-                        const blockIndex = (y << 8) | (colZ << 4) | colX;
-                        const stateIdRaw = cell.bitArray.get(blockIndex);
-                        const stateId = cell.palette && cell.palette.length > 0
-                            ? cell.palette[stateIdRaw]
-                            : stateIdRaw;
-
-                        if (stateId !== 0) {
-                            topY = realY;
-                            topStateId = stateId;
-                            break;
-                        }
-                    }
-
-                    if (topY !== -1) break;
-                }
-
-                const colIndex = colZ * 16 + colX;
-                heights[colIndex] = topY;
-                blockTypes[colIndex] = topStateId;
-            }
-        }
-
-        return { heights, blockTypes };
+    // Visit nearby chunks first. Unloaded coordinates are retried on the next sweep.
+    const offsets = [];
+    for (let x = -CONFIG.liveScanRadius; x <= CONFIG.liveScanRadius; x++) {
+        for (let z = -CONFIG.liveScanRadius; z <= CONFIG.liveScanRadius; z++) offsets.push([x, z]);
     }
+    offsets.sort(([x,z], [u,v]) => x*x + z*z - u*u - v*v);
 
-    function heightToColor(y) {
-        if (y < 0) return CONFIG.heightColors[0];
-        if (y < 12) return CONFIG.heightColors[0];
-        if (y < 24) return CONFIG.heightColors[1];
-        if (y < 32) return CONFIG.heightColors[2];
-        if (y < 40) return CONFIG.heightColors[3];
-        if (y < 56) return CONFIG.heightColors[4];
-        if (y < 72) return CONFIG.heightColors[5];
-        if (y < 88) return CONFIG.heightColors[6];
-        if (y < 104) return CONFIG.heightColors[7];
-        if (y < 128) return CONFIG.heightColors[8];
-        return CONFIG.heightColors[9];
+    function sampleChunk(job, deadline) {
+        const { chunk, cx, cz, pixels, heights } = job;
+        const pos = { x: 0, y: 0, z: 0 };
+        while (job.column < 256) {
+            const i = job.column;
+            pos.x = cx * 16 + (i & 15);
+            pos.z = cz * 16 + (i >> 4);
+            for (pos.y = job.top; pos.y >= 0; pos.y--) {
+                const value = chunk.getBlockState(pos);
+                const block = value?.block || value?.getBlock?.();
+                if (!block || block.isAir?.()) continue;
+                const rgb = surfaceColor(block);
+                if (rgb < 0) continue;
+                heights[i] = pos.y;
+                const slope = i >= 16 && heights[i - 16] >= 0 ? pos.y - heights[i - 16] : 0;
+                const light = 1 + Math.max(-0.2, Math.min(0.14, slope * 0.065));
+                pixels[i*4] = (rgb >> 16) * light;
+                pixels[i*4+1] = ((rgb >> 8) & 255) * light;
+                pixels[i*4+2] = (rgb & 255) * light;
+                pixels[i*4+3] = 255;
+                break;
+            }
+            job.column++;
+            if (job.column % 8 === 0 && job.column < 256 && performance.now() >= deadline) return false;
+        }
+        return true;
     }
 
     function scanChunksAroundPlayer() {
+        if (document.hidden) return;
         const game = getGame();
-        if (!game?.player?.pos) return;
-
-        const world = game.world;
-        if (!world) return;
-
-        const newServerKey = getServerKey(game);
-        const newDimId = getDimensionId(game);
-
-        if (state.currentServerKey !== newServerKey ||
-            state.currentDimensionId !== newDimId) {
-            state.currentServerKey = newServerKey;
-            state.currentDimensionId = newDimId;
-            state.lastPlayerChunkX = null;
-            state.lastPlayerChunkZ = null;
+        const world = game?.world;
+        if (!game?.player?.pos || !world?.getChunkByID) return;
+        const server = getServerKey(game);
+        const dim = getDimensionId(game);
+        const px = Math.floor(game.player.pos.x / 16);
+        const pz = Math.floor(game.player.pos.z / 16);
+        if (state.world !== world || state.currentServerKey !== server || state.currentDimensionId !== dim) {
+            if (server === 'unknown' && state.world !== world) state.serverCaches.delete(server);
+            state.world = world;
+            state.currentServerKey = server;
+            state.currentDimensionId = dim;
+            state.pending = null;
+            state.cursor = 0;
             state.snapshotDirty = true;
-            void 0;
         }
-
-        const worldProto2 = getWorldProto2(world);
-        const px = Math.floor(game.player.pos.x);
-        const pz = Math.floor(game.player.pos.z);
-        const pcx = px >> 4;
-        const pcz = pz >> 4;
-
-        if (state.lastPlayerChunkX === pcx && state.lastPlayerChunkZ === pcz) return;
-        state.lastPlayerChunkX = pcx;
-        state.lastPlayerChunkZ = pcz;
-
-        const chunkCache = getOrCreateCache();
-
-        let scanned = 0;
-        for (let dx = -CONFIG.liveScanRadius; dx <= CONFIG.liveScanRadius; dx++) {
-            for (let dz = -CONFIG.liveScanRadius; dz <= CONFIG.liveScanRadius; dz++) {
-                const cx = pcx + dx;
-                const cz = pcz + dz;
-                const cacheKey = cx + ',' + cz;
-
-                if (chunkCache.has(cacheKey)) continue;
-
-                try {
-                    if (!worldProto2.isChunkLoaded.call(world, cx, cz)) continue;
-
-                    const data = getChunkHeightMap(world, worldProto2, cx, cz);
-                    if (!data) continue;
-
-                    chunkCache.set(cacheKey, {
-                        cx, cz,
-                        heights: data.heights,
-                        blockTypes: data.blockTypes,
-                        timestamp: Date.now()
-                    });
-                    scanned++;
-                } catch (_) {}
+        if (state.lastPlayerChunkX !== px || state.lastPlayerChunkZ !== pz) {
+            state.cursor = 0;
+            state.lastPlayerChunkX = px;
+            state.lastPlayerChunkZ = pz;
+        }
+        const cache = getOrCreateCache();
+        const now = performance.now();
+        const deadline = now + (state.open ? 2 : 1);
+        for (let n = 0; n < 96 && performance.now() < deadline; n++) {
+            try {
+                if (!state.pending) {
+                    const [dx, dz] = offsets[state.cursor++];
+                    state.cursor %= offsets.length;
+                    const cx = px + dx, cz = pz + dz;
+                    const key = cx + ',' + cz;
+                    const previous = cache.get(key);
+                    if (previous && now - previous.at < (state.open ? 4000 : 30000)) continue;
+                    if (world.isChunkLoaded && !world.isChunkLoaded(cx, cz)) continue;
+                    const chunk = world.getChunkByID(cx, cz);
+                    if (!chunk || chunk.isDummyChunk || !chunk.getBlockState) continue;
+                    const top = chunk.getTopFilledSegment?.() + 15;
+                    if (!Number.isFinite(top) || top < 0) continue;
+                    state.pending = { key, cx, cz, chunk, top, column: 0,
+                        heights: new Int16Array(256).fill(-1), pixels: new Uint8ClampedArray(1024) };
+                }
+                const job = state.pending;
+                if (!sampleChunk(job, deadline)) break;
+                state.pending = null;
+                if (world.getChunkByID(job.cx, job.cz) !== job.chunk) continue;
+                const old = cache.get(job.key);
+                cache.delete(job.key);
+                if (old && old.pixels.every((v, i) => v === job.pixels[i])) {
+                    old.at = now;
+                    cache.set(job.key, old);
+                } else {
+                    cache.set(job.key, { cx: job.cx, cz: job.cz, pixels: job.pixels, at: now });
+                    state.snapshotDirty = true;
+                }
+                if (cache.size > CONFIG.maxChunksPerServer) cache.delete(cache.keys().next().value);
+            } catch (error) {
+                state.pending = null;
+                if (!state.scanWarning) console.warn(TAG, 'Chunk read failed', error);
+                state.scanWarning = true;
+                break;
             }
-        }
-
-        if (scanned > 0) {
-            state.snapshotDirty = true;
-            void 0;
-        }
-
-        if (chunkCache.size > CONFIG.maxChunksPerServer) {
-            const entries = Array.from(chunkCache.entries());
-            entries.sort((a, b) => b[1].timestamp - a[1].timestamp);
-            const trimmed = new Map(entries.slice(0, CONFIG.maxChunksPerServer));
-            const serverCache = state.serverCaches.get(state.currentServerKey);
-            serverCache.set(state.currentDimensionId, trimmed);
         }
     }
 
@@ -719,10 +624,11 @@
 
         if (state.coordsLabel && game?.player?.pos) {
             const chunkCount = getCurrentCache()?.size || 0;
-            state.coordsLabel.textContent =
+            const info =
                 `XYZ: ${Math.floor(game.player.pos.x)} / ${Math.floor(game.player.pos.y)} / ${Math.floor(game.player.pos.z)} | ` +
                 `Chunks: ${chunkCount} | Zoom: ${state.zoom.toFixed(1)}x | ` +
                 `Server: ${state.currentServerKey || '?'} | Dim: ${state.currentDimensionId}`;
+            if (state.coordsLabel.textContent !== info) state.coordsLabel.textContent = info;
         }
     }
 
@@ -731,46 +637,33 @@
         ctx.fillRect(0, 0, w, h);
 
         const chunkCache = getCurrentCache();
-        const game = getGame();
-        const world = game?.world;
-
+        ctx.imageSmoothingEnabled = false;
         if (chunkCache) {
-            for (const [, chunk] of chunkCache) {
-                const chunkWorldX = chunk.cx * 16;
-                const chunkWorldZ = chunk.cz * 16;
-
-                for (let x = 0; x < 16; x++) {
-                    for (let z = 0; z < 16; z++) {
-                        const worldX = chunkWorldX + x;
-                        const worldZ = chunkWorldZ + z;
-                        const colIndex = z * 16 + x;
-
-                        const heightY = chunk.heights[colIndex];
-                        if (heightY < 0) continue;
-
-                        const screenX = offsetX + (worldX - centerX) * blockPx;
-                        const screenY = offsetY + (worldZ - centerZ) * blockPx;
-
-                        if (screenX < -blockPx || screenX > w ||
-                            screenY < -blockPx || screenY > h) continue;
-
-                        const stateId = chunk.blockTypes[colIndex];
-                        ctx.fillStyle = world
-                            ? stateIdToColor(world, stateId, heightY)
-                            : heightToColor(heightY);
-                        ctx.fillRect(
-                            Math.floor(screenX),
-                            Math.floor(screenY),
-                            Math.ceil(blockPx),
-                            Math.ceil(blockPx)
-                        );
-                    }
+            const x0 = Math.floor((centerX - offsetX / blockPx) / 16);
+            const z0 = Math.floor((centerZ - offsetY / blockPx) / 16);
+            const x1 = Math.ceil((centerX + offsetX / blockPx) / 16);
+            const z1 = Math.ceil((centerZ + offsetY / blockPx) / 16);
+            // One reusable surface for the visible area, not a canvas per explored chunk.
+            const terrain = state.terrain ||= document.createElement('canvas');
+            const tw = (x1 - x0) * 16, th = (z1 - z0) * 16;
+            if (terrain.width < tw) terrain.width = tw;
+            if (terrain.height < th) terrain.height = th;
+            const raster = terrain.getContext('2d');
+            raster.clearRect(0, 0, tw, th);
+            for (let cx = x0; cx < x1; cx++) {
+                for (let cz = z0; cz < z1; cz++) {
+                    const tile = chunkCache.get(cx + ',' + cz);
+                    if (!tile) continue;
+                    tile.image ||= new ImageData(tile.pixels, 16, 16);
+                    raster.putImageData(tile.image, (cx - x0) * 16, (cz - z0) * 16);
                 }
             }
+            ctx.drawImage(terrain, 0, 0, tw, th, offsetX + (x0 * 16 - centerX) * blockPx,
+                offsetY + (z0 * 16 - centerZ) * blockPx, tw * blockPx, th * blockPx);
         }
 
-        if (blockPx >= 8) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        if (state.grid) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.24)';
             ctx.lineWidth = 1;
             const startCX = Math.floor((centerX - offsetX / blockPx) / 16) * 16;
             const startCZ = Math.floor((centerZ - offsetY / blockPx) / 16) * 16;
@@ -869,13 +762,13 @@
         Object.assign(titleBar.style, {
             display: 'flex', alignItems: 'center',
             justifyContent: 'space-between',
-            width: '90vw', maxWidth: '1200px', marginBottom: '8px'
+            width: 'min(90vw,75vh,1024px)', gap: '6px', marginBottom: '8px'
         });
 
         const title = document.createElement('span');
         title.dataset.mfWorldmapTitle = '1';
         title.textContent = tr('worldMap', 'World Map');
-        Object.assign(title.style, { fontSize: '20px', fontWeight: 'bold' });
+        Object.assign(title.style, { fontSize: 'clamp(12px, 2vw, 18px)', fontWeight: 'bold' });
 
         const closeBtn = document.createElement('button');
         closeBtn.dataset.mfWorldmapClose = '1';
@@ -888,6 +781,27 @@
         closeBtn.addEventListener('click', closeMap);
 
         titleBar.appendChild(title);
+        title.style.marginRight = 'auto';
+        const control = (text, action) => {
+            const btn = closeBtn.cloneNode(false);
+            delete btn.dataset.mfWorldmapClose;
+            btn.textContent = text;
+            btn.style.padding = '6px 10px';
+            btn.addEventListener('click', action);
+            titleBar.appendChild(btn);
+            return btn;
+        };
+        control('−', () => window.MF_WORLD_MAP.setZoom(state.zoom / 1.25));
+        control('+', () => window.MF_WORLD_MAP.setZoom(state.zoom * 1.25));
+        const grid = control('Chunks', () => {
+            state.grid = !state.grid;
+            state.snapshotDirty = true;
+            grid.setAttribute('aria-pressed', String(state.grid));
+            grid.style.background = state.grid ? '#176653' : '#333';
+        });
+        grid.setAttribute('aria-pressed', String(state.grid));
+        if (state.grid) grid.style.background = '#176653';
+        control(language === 'es' ? 'Centrar' : 'Center', () => window.MF_WORLD_MAP.centerOnPlayer());
         titleBar.appendChild(closeBtn);
         overlay.appendChild(titleBar);
 
@@ -966,8 +880,13 @@
 
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
+            const bounds = canvas.getBoundingClientRect();
+            const before = state.zoom;
             const delta = e.deltaY < 0 ? 1.2 : 1 / 1.2;
             state.zoom = Math.max(0.5, Math.min(8, state.zoom * delta));
+            const shift = (1 / before - 1 / state.zoom) / CONFIG.blockPixelSize;
+            state.centerX += ((e.clientX - bounds.left) / bounds.width - 0.5) * canvas.width * shift;
+            state.centerZ += ((e.clientY - bounds.top) / bounds.height - 0.5) * canvas.height * shift;
             state.snapshotDirty = true;
         }, { passive: false });
     }
@@ -985,7 +904,7 @@
         state.centerZ = Math.floor(game.player.pos.z);
         state.zoom = 1;
         state.open = true;
-        state.everOpened = true;
+        state.cursor = 0;
         state.snapshotDirty = true;
 
         createOverlay();
@@ -998,17 +917,18 @@
                 scanChunksAroundPlayer();
                 renderMap();
             }
-            requestAnimationFrame(renderLoop);
+            state.renderId = requestAnimationFrame(renderLoop);
         };
-        renderLoop();
+        renderMap();
+        state.renderId = requestAnimationFrame(renderLoop);
 
-        const chunkCount = getCurrentCache()?.size || 0;
-        void 0;
+
     }
 
     function closeMap() {
         if (!state.open) return;
         state.open = false;
+        cancelAnimationFrame(state.renderId);
         if (state.overlayCleanup) {
             try { state.overlayCleanup(); } catch {}
             state.overlayCleanup = null;
@@ -1045,12 +965,13 @@
     function startBackgroundScan() {
         if (state.scanInterval) clearInterval(state.scanInterval);
         state.scanInterval = setInterval(() => {
-            if (state.open || !state.everOpened) return;
+            if (state.open) return;
             scanChunksAroundPlayer();
-        }, 3000);
+        }, 250);
     }
 
     window.MF_WORLD_MAP = {
+        surfaceMapVersion: 2,
         open: openMap,
         close: closeMap,
         toggle: toggleMap,
@@ -1061,10 +982,14 @@
         clearCache() {
             const cache = getCurrentCache();
             if (cache) cache.clear();
+            state.snapshotDirty = true;
+            state.pending = null;
             void 0;
         },
         clearAllCaches() {
             state.serverCaches.clear();
+            state.snapshotDirty = true;
+            state.pending = null;
             void 0;
         },
         setZoom(z) {

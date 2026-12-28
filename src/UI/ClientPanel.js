@@ -773,6 +773,7 @@
     clientChatMentions: true,
     rhythmParkour: false,
     localGamesWorldName: '',
+    roundMinimap: true,
     guiPatch: false,
     critterSkins: false,
     antiTear: true,
@@ -3808,6 +3809,7 @@
       { page: 'hud', key: 'cpsCounter', title: t('cpsCounter'), desc: t('cpsCounterDesc'), tags: ['hud', 'pvp'] },
       { page: 'hud', key: 'pingCounter', title: t('pingCounter'), desc: t('pingCounterDesc'), tags: ['hud', 'pvp'] },
       { page: 'hud', key: 'armorHud', title: t('armorHud'), desc: t('armorHudDesc'), tags: ['hud', 'pvp'] },
+      { page: 'hud', key: 'roundMinimap', title: t('roundMinimap'), desc: t('roundMinimapDesc'), tags: ['hud'] },
       { page: 'hud', key: 'guiPatch', title: t('guiPatch'), desc: t('guiPatchDesc'), tags: ['hud'] },
       { page: 'hud', key: 'menuHub', title: t('menuHub'), desc: t('menuHubDesc'), tags: ['hud', 'new'] },
       { page: 'hud', key: 'coordinates', title: t('coordinates'), desc: t('coordinatesDesc'), tags: ['hud'] },
@@ -3926,6 +3928,7 @@
   }
   const PIXEL_ICON_ALIAS_VERSION = 1;
   const MF_PIXEL_ICON_ALIASES = {
+    roundMinimap: 'world',
     rainbow: 'shaders'
   };
   const MF_PIXEL_ICON_NAMES = Object.freeze([
@@ -4020,6 +4023,7 @@
   }
 
   function moduleIcon(key) {
+    if (key === 'patPat') return pixelIconPng('patpatPanel');
     return iconSvg(key === 'customShader' ? 'shaders' : key);
   }
 
@@ -8033,6 +8037,9 @@
               t('pingCounterDesc')
             )}
             ${renderToggle(
+              'roundMinimap', t('roundMinimap'), t('roundMinimapDesc')
+            )}
+            ${renderToggle(
               'guiPatch',
               'GUI Patch',
               'Classic Minecraft hearts, food, XP and WiFi icons'
@@ -10984,7 +10991,7 @@
   }
   const NSB_BOOLEAN_KEYS = [
     'rebrand', 'classicTitle', 'menuHub', 'startupAnimation', 'keystrokes', 'fpsCounter', 'cpsCounter', 'pingCounter', 'armorHud',
-    'coordinates', 'titanTiny', 'healthNameTags', 'distanceNameTags', 'damageParticles',
+    'roundMinimap', 'coordinates', 'titanTiny', 'healthNameTags', 'distanceNameTags', 'damageParticles',
     'waterSplash', 'shineAmbience', 'patPat', 'duckMobs', 'crittersMobs', 'allayPets', 'itemPhysics', 'noWeather', 'fullBright', 'antiAfk', 'autoSprint',
     'safeSneak', 'autoRespawn', 'autoReconnect', 'idlePlayerBot', 'zoom', 'freecam', 'cameraOverhaul', 'elytraFlight',
     'dynamicCrosshair', 'vanillaAnimations', 'firstPerson', 'leafWind', 'handSway', 'betterPlayerLayers',
@@ -14189,6 +14196,69 @@
     update();
   }
 
+  let stopRoundMinimap = null;
+
+  function setRoundMinimap(enabled) {
+    if (!enabled) return stopRoundMinimap?.();
+    if (stopRoundMinimap) return;
+    const selector = 'canvas:only-child:not([id])[style*="width"][style*="height"]';
+    const style = document.createElement('style');
+    style.textContent = '[data-mf-round-map] { border-radius:50% !important; overflow:hidden !important }';
+    document.head.appendChild(style);
+    let map = null;
+    const observer = new MutationObserver(records => {
+      if (map) {
+        if (map.isConnected && map.parentElement === holder && map.matches(selector)) return;
+        holder.removeAttribute('data-mf-round-map');
+        map = null;
+        watch();
+        return;
+      }
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches(selector) && attach(node)) return;
+          if (node.childElementCount && [...node.querySelectorAll(selector)].some(attach)) return;
+        }
+      }
+    });
+    let holder;
+    function attach(canvas) {
+      const size = parseFloat(canvas.style.width);
+      if (!canvas.isConnected || !canvas.style.width.endsWith('px') ||
+          canvas.style.height !== canvas.style.width || size < 100 || size > 280 ||
+          canvas.style.display !== 'block') return false;
+      const parent = canvas.parentElement;
+      const css = getComputedStyle(parent);
+      if (css.position !== 'fixed' || css.pointerEvents !== 'none' ||
+          css.overflow !== 'hidden' || parseFloat(css.right) > 32 ||
+          parseFloat(css.top) > 160 || css.zIndex !== '1') return false;
+      map = canvas;
+      holder = parent;
+      parent.setAttribute('data-mf-round-map', '');
+      // Once mounted, only watch for removal along this branch of the HUD.
+      observer.disconnect();
+      for (let el = parent; el; el = el.parentElement) observer.observe(el, { childList: true });
+      return true;
+    }
+    function watch() {
+      observer.disconnect();
+      if (![...document.querySelectorAll(selector)].some(attach)) {
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
+    }
+    const signal = runtimeController?.signal;
+    stopRoundMinimap = () => {
+      observer.disconnect();
+      holder?.removeAttribute('data-mf-round-map');
+      style.remove();
+      signal?.removeEventListener('abort', stopRoundMinimap);
+      stopRoundMinimap = null;
+    };
+    signal?.addEventListener('abort', stopRoundMinimap, { once: true });
+    watch();
+  }
+
   function applyGuiSettings() {
     sendHalloweenThemeConfig();
     if (experimentalTierOk === false) {
@@ -14261,6 +14331,7 @@
     setModuleEnabled('handSway', settings.handSway);
     setModuleEnabled('firstPerson', settings.firstPerson);
     setModuleEnabled('betterPlayerLayers', settings.betterPlayerLayers);
+    setRoundMinimap(settings.roundMinimap !== false);
     setModuleEnabled('guiPatch', settings.guiPatch);
     document.dispatchEvent(
       new CustomEvent('minifeather:aurora-config', {
@@ -15118,6 +15189,13 @@
         const storedSettings = data.settings && typeof data.settings === 'object' ? data.settings : {};
         const hasStoredLanguage = Object.prototype.hasOwnProperty.call(storedSettings, 'language');
         settings = { ...BASE, ...storedSettings };
+        if (/^iterationT(Low|Medium|High|Ultra|Extreme)$/.test(settings.customShaderPreset)) {
+          settings.customShader = false;
+          settings.customShaderPreset = DEFAULT_SETTINGS.customShaderPreset;
+          for (const k of Object.keys(settings)) {
+            if (k.startsWith('customShaderFxIt')) delete settings[k];
+          }
+        }
       settings.language = hasStoredLanguage ? normalizeClientLanguage(settings.language) : detectClientLanguage();
       settings.moduleRiskAcknowledgements = { ...(settings.moduleRiskAcknowledgements || {}) };
       if (settings.idlePlayerBot && !hasPermanentRiskAcceptance('idlePlayerBot') && !sessionRiskAcceptances.has('idlePlayerBot')) settings.idlePlayerBot = false;

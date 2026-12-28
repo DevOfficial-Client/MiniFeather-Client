@@ -361,7 +361,8 @@
     function init() {
 
         const stored = localStorage.getItem('miniblox_minimap_cache');
-        const shouldEnable = stored !== 'false';
+        // The current minimap has its own canvas. Keep legacy HUD copying opt-in.
+        const shouldEnable = stored === 'true';
 
         if (shouldEnable) {
 

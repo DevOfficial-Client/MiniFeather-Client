@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MiniFeather Client (Mobile)
 // @namespace    devofficial-client
-// @version      4.19.0.20261227192648
+// @version      4.19.0.20261228180539
 // @updateURL    https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @downloadURL  https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @description  minifeather client for miniblox -- userscript for ios (userscripts app + safari), firefox android and desktop
@@ -14,12 +14,12 @@
 // ==/UserScript==
 /* minifeather client bundle (no extension)
  * version : 4.19.0
- * commit  : 7cc4925e894f138a8dfaf6bdbca23f16faa93809
- * builtAt : 2026-12-28T18:05:38.609Z
+ * commit  : 5ad2efca565cfea371973a3aaf1732f0eddb1c53
+ * builtAt : 2026-12-28T18:33:57.056Z
  */
 (function () {
   "use strict";
-window.__MF_BUILD__={"version":"4.19.0","commit":"7cc4925e894f138a8dfaf6bdbca23f16faa93809","builtAt":"2026-12-28T18:05:38.610Z","pinned":true};
+window.__MF_BUILD__={"version":"4.19.0","commit":"5ad2efca565cfea371973a3aaf1732f0eddb1c53","builtAt":"2026-12-28T18:33:57.056Z","pinned":true};
 
 /* ==== mf module: src/Core/CompatShim.js ==== */
 // minifeather compatshim. pretends to be chrome.* so the client feels at home outside an extension.
@@ -18969,13 +18969,40 @@ const state = {
     switchOff: 'css-xn09gj',
     switchLabel: 'css-2u65zn',
     switchKnob: 'css-t21ovp',
-    switchKnobOff: 'css-1q09e8j',
+    switchKnobOff: 'css-1q09e8',
     headerBox: 'css-1duvh47',
     headerStack: 'chakra-stack css-1fv4u62',
     headerTitleBox: 'chakra-stack css-k5u9cx',
     headerTitle: 'css-i381on',
     actionButton: 'chakra-button css-zab4iv'
   };
+
+  const style = document.createElement('style');
+  style.textContent = '[data-mf-nsb-hidden] { display:none !important }';
+
+  // Chakra generates classes per state. Read the live dialog before hiding it.
+  const switches = new Map();
+  function learnControls(content) {
+    for (const button of content.querySelectorAll('button[role="switch"][aria-checked]')) {
+      const label = button.querySelector('p');
+      const knob = button.querySelector('div');
+      if (!label || !knob) continue;
+      switches.set(button.getAttribute('aria-checked') === 'true', {
+        button: button.className, label: label.className, knob: knob.className,
+        text: label.textContent
+      });
+      const wrap = button.parentElement;
+      const row = wrap.parentElement;
+      const name = row?.firstElementChild?.querySelector('p');
+      if (name && !wrap.contains(name)) {
+        NATIVE.row = row.className;
+        NATIVE.rowLabelBox = name.parentElement.className;
+        NATIVE.rowLabel = name.className;
+        NATIVE.switchWrap = wrap.className;
+        NATIVE.rowStack = row.parentElement.className;
+      }
+    }
+  }
   const ICONS = {
     feather: `<rect x="9" y="2" width="6" height="1"></rect><rect x="8" y="3" width="8" height="1"></rect><rect x="7" y="4" width="10" height="1"></rect><rect x="6" y="5" width="12" height="1"></rect><rect x="5" y="6" width="14" height="1"></rect><rect x="4" y="7" width="16" height="1"></rect><rect x="3" y="8" width="18" height="1"></rect><rect x="3" y="9" width="6" height="1"></rect><rect x="2" y="10" width="4" height="1"></rect><rect x="2" y="11" width="3" height="1"></rect><rect x="1" y="12" width="3" height="1"></rect><rect x="1" y="13" width="2" height="1"></rect><rect x="0" y="14" width="2" height="1"></rect><rect x="0" y="15" width="2" height="1"></rect><rect x="1" y="16" width="2" height="1"></rect><rect x="2" y="17" width="3" height="1"></rect><rect x="3" y="18" width="4" height="1"></rect><rect x="4" y="19" width="6" height="1"></rect><rect x="6" y="20" width="8" height="1"></rect>`,
     home: `<rect x="4" y="10" width="16" height="1"></rect><rect x="5" y="9" width="14" height="1"></rect><rect x="6" y="8" width="12" height="1"></rect><rect x="7" y="7" width="10" height="1"></rect><rect x="8" y="6" width="8" height="1"></rect><rect x="9" y="5" width="6" height="1"></rect><rect x="10" y="4" width="4" height="1"></rect><rect x="4" y="11" width="16" height="1"></rect><rect x="5" y="12" width="14" height="8"></rect><rect x="7" y="14" width="4" height="6"></rect><rect x="13" y="14" width="4" height="4"></rect>`,
@@ -19013,9 +19040,9 @@ const state = {
           title: 'Quick access',
           description: 'Opens the full MiniFeather panel on each section.',
           modules: [
-            { link: 'dashboard', linkLabel: 'Open' },
-            { link: 'settings', linkLabel: 'Open' },
-            { link: 'about', linkLabel: 'Open' }
+            { link: 'dashboard', label: 'Dashboard', linkLabel: 'Open' },
+            { link: 'settings', label: 'Settings', linkLabel: 'Open' },
+            { link: 'about', label: 'About MiniFeather', linkLabel: 'Open' }
           ]
         },
         {
@@ -19042,6 +19069,7 @@ const state = {
             { key: 'cpsCounter', label: 'CPS counter' },
             { key: 'pingCounter', label: 'Ping counter' },
             { key: 'armorHud', label: 'Armor HUD' },
+            { key: 'roundMinimap', label: 'Round minimap' },
             { key: 'coordinates', label: 'Coordinates' },
             { key: 'guiPatch', label: 'GUI Patch' },
             { key: 'dynamicCrosshair', label: 'Dynamic crosshair' }
@@ -19051,7 +19079,7 @@ const state = {
           title: 'Waypoints',
           description: 'Markers in the world.',
           modules: [
-            { link: 'waypoints', linkLabel: 'Configure' }
+            { link: 'waypoints', label: 'Waypoints', linkLabel: 'Configure' }
           ]
         }
       ]
@@ -19108,7 +19136,7 @@ const state = {
           title: 'YouTube Music',
           description: 'In-game music player.',
           modules: [
-            { link: 'youtubeMusic', linkLabel: 'Open player' }
+            { link: 'youtubeMusic', label: 'Music player', linkLabel: 'Open player' }
           ]
         }
       ]
@@ -19122,7 +19150,7 @@ const state = {
           description: 'Custom client shaders.',
           modules: [
             { key: 'customShader', label: 'Active shader' },
-            { link: 'shaders', linkLabel: 'Choose shader' }
+            { link: 'shaders', label: 'Shaders', linkLabel: 'Choose shader' }
           ]
         }
       ]
@@ -19144,7 +19172,7 @@ const state = {
             { key: 'experimentalAnimatedItems', label: 'Animated Items' },
             { key: 'experimentalBetterAnimationCape', label: 'Better Animation Cape' },
             { key: 'experimentalPbr', label: 'PBR' },
-            { link: 'experimental', linkLabel: 'Levels and more' }
+            { link: 'experimental', label: 'Experimental', linkLabel: 'Levels and more' }
           ]
         }
       ]
@@ -19157,7 +19185,7 @@ const state = {
           title: 'Skins and capes',
           description: 'Manage your own skins and capes.',
           modules: [
-            { link: 'cosmetics', linkLabel: 'Open' }
+            { link: 'cosmetics', label: 'Cosmetics', linkLabel: 'Open' }
           ]
         }
       ]
@@ -19186,7 +19214,7 @@ const state = {
           title: 'Waypoints',
           description: 'Persistent markers in the world.',
           modules: [
-            { link: 'waypoints', linkLabel: 'Manage waypoints' }
+            { link: 'waypoints', label: 'Waypoints', linkLabel: 'Manage waypoints' }
           ]
         }
       ]
@@ -19222,7 +19250,7 @@ const state = {
           title: 'Local worlds',
           description: 'Local servers and the global world.',
           modules: [
-            { link: 'world', linkLabel: 'Local worlds' },
+            { link: 'world', label: 'World', linkLabel: 'Local worlds' },
             { custom: 'global-world', label: 'Global World' }
           ]
         }
@@ -19240,7 +19268,7 @@ const state = {
             { key: 'discord', label: 'Discord redirect' },
             { key: 'supportAds', label: 'Support ads' },
             { key: 'startupAnimation', label: 'Startup animation' },
-            { link: 'settings', linkLabel: 'More settings' }
+            { link: 'settings', label: 'Settings', linkLabel: 'More settings' }
           ]
         }
       ]
@@ -19253,7 +19281,7 @@ const state = {
           title: 'MiniFeather Client',
           description: 'Unofficial extension for Miniblox. Full panel: Right Shift.',
           modules: [
-            { link: 'about', linkLabel: 'View full info' }
+            { link: 'about', label: 'About MiniFeather', linkLabel: 'View full info' }
           ]
         }
       ]
@@ -19274,10 +19302,10 @@ const state = {
   }
 
   function sendToggle(key, enabled) {
+    state.settings[key] = enabled;
     document.dispatchEvent(new CustomEvent('minifeather:nsb-toggle', {
       detail: JSON.stringify({ key, enabled })
     }));
-    state.settings[key] = enabled;
   }
 
   function openPanel(page) {
@@ -19296,7 +19324,7 @@ const state = {
     if (!payload || typeof payload !== 'object') return;
     state.settings = { ...state.settings, ...(payload.settings || {}) };
     state.ready = true;
-    renderActiveTab();
+    document.querySelectorAll('#mf-native-settings-panel [data-mf-key]').forEach(row => row.__mfPaint?.());
   }
 
   function isModuleEnabled(key) {
@@ -19324,16 +19352,16 @@ const state = {
 
     function paint() {
       const on = isModuleEnabled(entry.key);
-      btn.className = on ? NATIVE.switchOn : NATIVE.switchOff;
-      btn.setAttribute('aria-checked', on ? 'true' : 'false');
-      const txt = document.createElement('p');
-      txt.className = NATIVE.switchLabel;
-      txt.textContent = on ? 'Enabled' : 'Disabled';
+      btn.setAttribute('aria-checked', String(on));
+      btn.setAttribute('aria-label', entry.label);
+      const sample = switches.get(on);
+      btn.className = sample?.button || (on ? NATIVE.switchOn : NATIVE.switchOff);
+      const text = document.createElement('p');
+      text.className = sample?.label || NATIVE.switchLabel;
+      text.textContent = sample?.text || (on ? 'Enabled' : 'Disabled');
       const knob = document.createElement('div');
-      knob.className = on ? NATIVE.switchKnob : NATIVE.switchKnobOff;
-      btn.textContent = '';
-      btn.appendChild(txt);
-      btn.appendChild(knob);
+      knob.className = sample?.knob || (on ? NATIVE.switchKnob : NATIVE.switchKnobOff);
+      btn.replaceChildren(text, knob);
     }
 
     paint();
@@ -19481,24 +19509,31 @@ const state = {
   function activateTab(tabButton) {
     const dialog = dialogOf(tabButton);
     if (!dialog) return;
-    for (const t of dialog.querySelectorAll('button.chakra-stack')) {
-      t.classList.remove(NATIVE.tabButtonActive);
+    const content = nativeContentPanel(dialog);
+    if (!content) return;
+    learnControls(content);
+    const selected = tabButton.parentElement.querySelector('button.' + NATIVE.tabButtonActive + ':not([data-mf-native-tab])');
+    if (selected) {
+      selected.dataset.mfPreviousClass = selected.className;
+      selected.className = NATIVE.tabButton;
     }
-    tabButton.classList.add(NATIVE.tabButtonActive);
-
+    for (const t of dialog.querySelectorAll('[data-mf-native-tab]')) {
+      t.className = t === tabButton ? 'chakra-stack ' + NATIVE.tabButtonActive : NATIVE.tabButton;
+      t.setAttribute('aria-pressed', String(t === tabButton));
+    }
     state.activeTabId = tabButton.dataset.mfTabId;
     let container = dialog.querySelector('#mf-native-settings-panel');
-    const content = nativeContentPanel(dialog);
-    if (!container && content) {
+    if (!container) {
       container = document.createElement('div');
       container.id = 'mf-native-settings-panel';
       container.className = NATIVE.contentStack;
       content.parentElement.insertBefore(container, content.nextSibling);
     }
-    if (content) content.style.display = 'none';
+    content.setAttribute('data-mf-nsb-hidden', '');
     if (container) {
       container.style.display = '';
       renderActiveTab();
+      container.scrollTop = 0;
     }
     requestState();
   }
@@ -19508,6 +19543,7 @@ const state = {
     btn.className = NATIVE.tabButton;
     btn.dataset.mfNativeTab = 'minifeather';
     btn.dataset.mfTabId = tab.id;
+    btn.setAttribute('aria-pressed', 'false');
     btn.type = 'button';
 
     const iconBox = document.createElement('div');
@@ -19528,12 +19564,26 @@ const state = {
     return btn;
   }
 
+  function restoreSelection(dialog) {
+    for (const button of dialog.querySelectorAll('[data-mf-previous-class]')) {
+      button.className = button.dataset.mfPreviousClass;
+      delete button.dataset.mfPreviousClass;
+    }
+  }
+
   function hideMfPanel(dialog) {
+    restoreSelection(dialog);
     const container = dialog.querySelector('#mf-native-settings-panel');
     if (container) container.style.display = 'none';
+    dialog.querySelectorAll('[data-mf-nsb-hidden]').forEach(el => el.removeAttribute('data-mf-nsb-hidden'));
     for (const t of dialog.querySelectorAll('[data-mf-native-tab]')) {
-      t.classList.remove(NATIVE.tabButtonActive);
+      t.className = NATIVE.tabButton;
+      t.setAttribute('aria-pressed', 'false');
     }
+  }
+
+  function onNativeClick(event) {
+    hideMfPanel(dialogOf(event.currentTarget));
   }
 
   function injectTabsIntoDialog(dialog) {
@@ -19551,22 +19601,22 @@ const state = {
       if (!(tabCount >= 7 && switches >= 3)) return;
     }
 
+    const initial = nativeContentPanel(dialog);
+    if (initial) learnControls(initial);
     dialog.dataset.mfNsbInjected = 'true';
     for (const tab of TABS) {
       bar.appendChild(makeTabButton(tab));
     }
     for (const nativeTab of [...bar.querySelectorAll('button.chakra-stack')]) {
       if (nativeTab.dataset.mfNativeTab) continue;
-      nativeTab.addEventListener('click', () => hideMfPanel(dialog), true);
+      nativeTab.addEventListener('click', onNativeClick, true);
     }
     if (state.modalObserver) state.modalObserver.disconnect();
     state.modalObserver = new MutationObserver(() => {
       const container = dialog.querySelector('#mf-native-settings-panel');
       if (!container || container.style.display === 'none') return;
       const content = nativeContentPanel(dialog);
-      if (content && content.style.display !== 'none' && container.isConnected) {
-        content.style.display = 'none';
-      }
+      content?.setAttribute('data-mf-nsb-hidden', '');
     });
     state.modalObserver.observe(dialog, { childList: true, subtree: true });
   }
@@ -19595,6 +19645,8 @@ const state = {
   }
 
   function start() {
+    if (state.destroyed) return;
+    document.head.appendChild(style);
     state.bodyObserver = new MutationObserver(scanForDialogs);
     state.bodyObserver.observe(document.body, { childList: true, subtree: true });
     scanForDialogs();
@@ -19615,11 +19667,15 @@ const state = {
 
   function destroy() {
     state.destroyed = true;
+    style.remove();
+    restoreSelection(document);
+    document.querySelectorAll('[data-mf-nsb-hidden]').forEach(el => el.removeAttribute('data-mf-nsb-hidden'));
     state.bodyObserver?.disconnect();
     state.modalObserver?.disconnect();
     if (nsbScanTimer) { clearTimeout(nsbScanTimer); nsbScanTimer = 0; }
     if (state.requestTimer) clearInterval(state.requestTimer);
     document.removeEventListener('minifeather:nsb-state-data', onStateData);
+    document.querySelectorAll('[data-mf-nsb-injected] button.chakra-stack').forEach(btn => btn.removeEventListener('click', onNativeClick, true));
     document.querySelectorAll('#mf-native-settings-panel').forEach(el => el.remove());
     document.querySelectorAll('[data-mf-native-tab]').forEach(el => el.remove());
     for (const dialog of document.querySelectorAll('[role=dialog]')) delete dialog.dataset.mfNsbInjected;
@@ -58089,7 +58145,8 @@ requestAnimationFrame(loop);
     function init() {
 
         const stored = localStorage.getItem('miniblox_minimap_cache');
-        const shouldEnable = stored !== 'false';
+        // The current minimap has its own canvas. Keep legacy HUD copying opt-in.
+        const shouldEnable = stored === 'true';
 
         if (shouldEnable) {
 
@@ -58197,10 +58254,15 @@ requestAnimationFrame(loop);
     'use strict';
 
     let mfStrings = {};
-    function tr(key, fallback = key) { return mfStrings[key] || fallback; }
+    let language = 'en';
+    function tr(key, fallback = key) {
+        const value = mfStrings[key];
+        return typeof value === 'string' ? value : value?.[language] || value?.en || fallback;
+    }
     function onLanguageConfig(event) {
         try {
             const data = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
+            language = data?.language || language;
             if (data?.strings && typeof data.strings === 'object') mfStrings = data.strings;
             if (state?.overlay) {
                 state.overlay.querySelector('[data-mf-worldmap-title]')?.replaceChildren(document.createTextNode(tr('worldMap', 'World Map')));
@@ -58218,16 +58280,11 @@ requestAnimationFrame(loop);
 
     const CONFIG = {
         toggleKey: 'KeyU',
-        heightColors: [
-            '#1a3a5c', '#2a5a8c', '#3a7acc', '#c2b280',
-            '#5a8f3a', '#3a7a2a', '#6b5a3a', '#7d7d7d',
-            '#9d9d9d', '#f0f0f0'
-        ],
         blockPixelSize: 4,
         liveScanRadius: 12,
         mapCanvasSize: 1024,
         maxCachedServers: 5,
-        maxChunksPerServer: 500
+        maxChunksPerServer: 4096
     };
 
     const BLOCK_NAME_COLORS = {
@@ -58534,77 +58591,24 @@ requestAnimationFrame(loop);
         potted_warped_fungus: '#205060', potted_warped_roots: '#306070',
     };
 
-    let _blockRegistry = null;
-    let _stateIdColorCache = new Map();
-
-    function getBlockRegistry(world) {
-        if (_blockRegistry) return _blockRegistry;
-        try {
-            const worldProto2 = getWorldProto2(world);
-            const chunk = worldProto2.getChunkByID.call(world, 0, 0);
-            if (!chunk?.cells?.[0]) return null;
-            const cell = chunk.cells[0];
-            const cellProto = Object.getPrototypeOf(cell);
-            const getSrc = cellProto.get.toString();
-            const match = getSrc.match(/fromBlockStateId/);
-            if (match) {
-                const fromFn = cellProto.get.toString().match(/(\w+)\.fromBlockStateId/);
-                if (fromFn) {
-                    const regName = fromFn[1];
-                    _blockRegistry = eval(regName);
-                }
-            }
-        } catch (_) {}
-        return _blockRegistry;
-    }
-
-    function resolveStateIdToBlockName(world, stateId) {
-        if (stateId === 0) return 'air';
-        const reg = getBlockRegistry(world);
-        if (!reg) return null;
-        try {
-            const state = reg.fromBlockStateId(stateId);
-            return state?.getBlock?.()?.name || null;
-        } catch (_) {
-            return null;
-        }
-    }
-
-    function stateIdToColor(world, stateId, fallbackY) {
-        if (stateId === 0) return heightToColor(fallbackY);
-
-        if (_stateIdColorCache.has(stateId)) {
-            return _stateIdColorCache.get(stateId);
-        }
-
-        const name = resolveStateIdToBlockName(world, stateId);
-        let color = null;
-
-        if (name) {
-            if (BLOCK_NAME_COLORS[name] !== undefined) {
-                color = BLOCK_NAME_COLORS[name];
-            } else {
-                const baseName = name.replace(/_(bricks?|stairs|slab|wall|fence|door)$/, '');
-                if (BLOCK_NAME_COLORS[baseName] !== undefined) {
-                    color = BLOCK_NAME_COLORS[baseName];
-                }
-            }
-        }
-
-        if (!color) {
-            color = heightToColor(fallbackY);
-        }
-
-        if (_stateIdColorCache.size < 2000) {
-            _stateIdColorCache.set(stateId, color);
-        }
-
-        return color;
+    const colors = new WeakMap();
+    function surfaceColor(block) {
+        if (colors.has(block)) return colors.get(block);
+        const name = String(block.name || block.registryName || block.idName || block.type || '')
+            .toLowerCase().replace(/^.*:/, '').replace(/^(flowing|still)_/, '');
+        const base = name.replace(/_(bricks?|stairs|slab|wall|fence|door)$/, '');
+        const hex = BLOCK_NAME_COLORS[name] ?? BLOCK_NAME_COLORS[base] ?? '#888783';
+        const rgb = /^(air|void_air|cave_air|barrier|structure_void)$/.test(name)
+            ? -1 : parseInt(hex.slice(1), 16);
+        colors.set(block, rgb);
+        return rgb;
     }
 
     const state = {
         open: false,
-        everOpened: false,
+        cursor: 0,
+        pending: null,
+        world: null,
         overlay: null,
         canvas: null,
         ctx: null,
@@ -58619,6 +58623,8 @@ requestAnimationFrame(loop);
         currentServerKey: null,
         currentDimensionId: 0,
         snapshot: null,
+        terrain: null,
+        grid: false,
         snapshotDirty: true,
         wpCache: null,
         wpCacheAt: 0
@@ -58653,18 +58659,6 @@ requestAnimationFrame(loop);
         }
 
         return null;
-    }
-
-    function getWorldProto2(world) {
-        let proto = Object.getPrototypeOf(world);
-        for (let i = 0; i < 5; i++) {
-            if (typeof proto?.isChunkLoaded === 'function' &&
-                typeof proto?.getChunkByID === 'function') {
-                return proto;
-            }
-            proto = Object.getPrototypeOf(proto);
-        }
-        return Object.getPrototypeOf(Object.getPrototypeOf(world));
     }
 
     function getServerKey(game) {
@@ -58703,7 +58697,7 @@ requestAnimationFrame(loop);
     function getOrCreateCache() {
         let serverCache = state.serverCaches.get(state.currentServerKey);
         if (!serverCache) {
-            if (state.serverCaches.size >= 8) {
+            if (state.serverCaches.size >= CONFIG.maxCachedServers) {
                 let oldestKey = null, oldestAt = Infinity;
                 for (const [k, v] of state.serverCaches) {
                     const at = v.__mfAt || 0;
@@ -58727,136 +58721,104 @@ requestAnimationFrame(loop);
         return dimCache;
     }
 
-    function getChunkHeightMap(world, worldProto2, cx, cz) {
-        const chunk = worldProto2.getChunkByID.call(world, cx, cz);
-        if (!chunk || !chunk.cells) return null;
-
-        const heights = new Int16Array(256);
-        const blockTypes = new Uint16Array(256);
-
-        for (let colX = 0; colX < 16; colX++) {
-            for (let colZ = 0; colZ < 16; colZ++) {
-                let topY = -1;
-                let topStateId = 0;
-
-                for (let cellIdx = chunk.cells.length - 1; cellIdx >= 0; cellIdx--) {
-                    const cell = chunk.cells[cellIdx];
-                    if (!cell || !cell.bitArray) continue;
-
-                    const yBase = cell.yBase;
-
-                    for (let y = 15; y >= 0; y--) {
-                        const realY = yBase + y;
-                        if (realY < 0) break;
-
-                        const blockIndex = (y << 8) | (colZ << 4) | colX;
-                        const stateIdRaw = cell.bitArray.get(blockIndex);
-                        const stateId = cell.palette && cell.palette.length > 0
-                            ? cell.palette[stateIdRaw]
-                            : stateIdRaw;
-
-                        if (stateId !== 0) {
-                            topY = realY;
-                            topStateId = stateId;
-                            break;
-                        }
-                    }
-
-                    if (topY !== -1) break;
-                }
-
-                const colIndex = colZ * 16 + colX;
-                heights[colIndex] = topY;
-                blockTypes[colIndex] = topStateId;
-            }
-        }
-
-        return { heights, blockTypes };
+    // Visit nearby chunks first. Unloaded coordinates are retried on the next sweep.
+    const offsets = [];
+    for (let x = -CONFIG.liveScanRadius; x <= CONFIG.liveScanRadius; x++) {
+        for (let z = -CONFIG.liveScanRadius; z <= CONFIG.liveScanRadius; z++) offsets.push([x, z]);
     }
+    offsets.sort(([x,z], [u,v]) => x*x + z*z - u*u - v*v);
 
-    function heightToColor(y) {
-        if (y < 0) return CONFIG.heightColors[0];
-        if (y < 12) return CONFIG.heightColors[0];
-        if (y < 24) return CONFIG.heightColors[1];
-        if (y < 32) return CONFIG.heightColors[2];
-        if (y < 40) return CONFIG.heightColors[3];
-        if (y < 56) return CONFIG.heightColors[4];
-        if (y < 72) return CONFIG.heightColors[5];
-        if (y < 88) return CONFIG.heightColors[6];
-        if (y < 104) return CONFIG.heightColors[7];
-        if (y < 128) return CONFIG.heightColors[8];
-        return CONFIG.heightColors[9];
+    function sampleChunk(job, deadline) {
+        const { chunk, cx, cz, pixels, heights } = job;
+        const pos = { x: 0, y: 0, z: 0 };
+        while (job.column < 256) {
+            const i = job.column;
+            pos.x = cx * 16 + (i & 15);
+            pos.z = cz * 16 + (i >> 4);
+            for (pos.y = job.top; pos.y >= 0; pos.y--) {
+                const value = chunk.getBlockState(pos);
+                const block = value?.block || value?.getBlock?.();
+                if (!block || block.isAir?.()) continue;
+                const rgb = surfaceColor(block);
+                if (rgb < 0) continue;
+                heights[i] = pos.y;
+                const slope = i >= 16 && heights[i - 16] >= 0 ? pos.y - heights[i - 16] : 0;
+                const light = 1 + Math.max(-0.2, Math.min(0.14, slope * 0.065));
+                pixels[i*4] = (rgb >> 16) * light;
+                pixels[i*4+1] = ((rgb >> 8) & 255) * light;
+                pixels[i*4+2] = (rgb & 255) * light;
+                pixels[i*4+3] = 255;
+                break;
+            }
+            job.column++;
+            if (job.column % 8 === 0 && job.column < 256 && performance.now() >= deadline) return false;
+        }
+        return true;
     }
 
     function scanChunksAroundPlayer() {
+        if (document.hidden) return;
         const game = getGame();
-        if (!game?.player?.pos) return;
-
-        const world = game.world;
-        if (!world) return;
-
-        const newServerKey = getServerKey(game);
-        const newDimId = getDimensionId(game);
-
-        if (state.currentServerKey !== newServerKey ||
-            state.currentDimensionId !== newDimId) {
-            state.currentServerKey = newServerKey;
-            state.currentDimensionId = newDimId;
-            state.lastPlayerChunkX = null;
-            state.lastPlayerChunkZ = null;
+        const world = game?.world;
+        if (!game?.player?.pos || !world?.getChunkByID) return;
+        const server = getServerKey(game);
+        const dim = getDimensionId(game);
+        const px = Math.floor(game.player.pos.x / 16);
+        const pz = Math.floor(game.player.pos.z / 16);
+        if (state.world !== world || state.currentServerKey !== server || state.currentDimensionId !== dim) {
+            if (server === 'unknown' && state.world !== world) state.serverCaches.delete(server);
+            state.world = world;
+            state.currentServerKey = server;
+            state.currentDimensionId = dim;
+            state.pending = null;
+            state.cursor = 0;
             state.snapshotDirty = true;
-            void 0;
         }
-
-        const worldProto2 = getWorldProto2(world);
-        const px = Math.floor(game.player.pos.x);
-        const pz = Math.floor(game.player.pos.z);
-        const pcx = px >> 4;
-        const pcz = pz >> 4;
-
-        if (state.lastPlayerChunkX === pcx && state.lastPlayerChunkZ === pcz) return;
-        state.lastPlayerChunkX = pcx;
-        state.lastPlayerChunkZ = pcz;
-
-        const chunkCache = getOrCreateCache();
-
-        let scanned = 0;
-        for (let dx = -CONFIG.liveScanRadius; dx <= CONFIG.liveScanRadius; dx++) {
-            for (let dz = -CONFIG.liveScanRadius; dz <= CONFIG.liveScanRadius; dz++) {
-                const cx = pcx + dx;
-                const cz = pcz + dz;
-                const cacheKey = cx + ',' + cz;
-
-                if (chunkCache.has(cacheKey)) continue;
-
-                try {
-                    if (!worldProto2.isChunkLoaded.call(world, cx, cz)) continue;
-
-                    const data = getChunkHeightMap(world, worldProto2, cx, cz);
-                    if (!data) continue;
-
-                    chunkCache.set(cacheKey, {
-                        cx, cz,
-                        heights: data.heights,
-                        blockTypes: data.blockTypes,
-                        timestamp: Date.now()
-                    });
-                    scanned++;
-                } catch (_) {}
+        if (state.lastPlayerChunkX !== px || state.lastPlayerChunkZ !== pz) {
+            state.cursor = 0;
+            state.lastPlayerChunkX = px;
+            state.lastPlayerChunkZ = pz;
+        }
+        const cache = getOrCreateCache();
+        const now = performance.now();
+        const deadline = now + (state.open ? 2 : 1);
+        for (let n = 0; n < 96 && performance.now() < deadline; n++) {
+            try {
+                if (!state.pending) {
+                    const [dx, dz] = offsets[state.cursor++];
+                    state.cursor %= offsets.length;
+                    const cx = px + dx, cz = pz + dz;
+                    const key = cx + ',' + cz;
+                    const previous = cache.get(key);
+                    if (previous && now - previous.at < (state.open ? 4000 : 30000)) continue;
+                    if (world.isChunkLoaded && !world.isChunkLoaded(cx, cz)) continue;
+                    const chunk = world.getChunkByID(cx, cz);
+                    if (!chunk || chunk.isDummyChunk || !chunk.getBlockState) continue;
+                    const top = chunk.getTopFilledSegment?.() + 15;
+                    if (!Number.isFinite(top) || top < 0) continue;
+                    state.pending = { key, cx, cz, chunk, top, column: 0,
+                        heights: new Int16Array(256).fill(-1), pixels: new Uint8ClampedArray(1024) };
+                }
+                const job = state.pending;
+                if (!sampleChunk(job, deadline)) break;
+                state.pending = null;
+                if (world.getChunkByID(job.cx, job.cz) !== job.chunk) continue;
+                const old = cache.get(job.key);
+                cache.delete(job.key);
+                if (old && old.pixels.every((v, i) => v === job.pixels[i])) {
+                    old.at = now;
+                    cache.set(job.key, old);
+                } else {
+                    cache.set(job.key, { cx: job.cx, cz: job.cz, pixels: job.pixels, at: now });
+                    state.snapshotDirty = true;
+                }
+                if (cache.size > CONFIG.maxChunksPerServer) cache.delete(cache.keys().next().value);
+            } catch (error) {
+                state.pending = null;
+                if (!state.scanWarning) console.warn(TAG, 'Chunk read failed', error);
+                state.scanWarning = true;
+                break;
             }
-        }
-
-        if (scanned > 0) {
-            state.snapshotDirty = true;
-            void 0;
-        }
-
-        if (chunkCache.size > CONFIG.maxChunksPerServer) {
-            const entries = Array.from(chunkCache.entries());
-            entries.sort((a, b) => b[1].timestamp - a[1].timestamp);
-            const trimmed = new Map(entries.slice(0, CONFIG.maxChunksPerServer));
-            const serverCache = state.serverCaches.get(state.currentServerKey);
-            serverCache.set(state.currentDimensionId, trimmed);
         }
     }
 
@@ -58914,10 +58876,11 @@ requestAnimationFrame(loop);
 
         if (state.coordsLabel && game?.player?.pos) {
             const chunkCount = getCurrentCache()?.size || 0;
-            state.coordsLabel.textContent =
+            const info =
                 `XYZ: ${Math.floor(game.player.pos.x)} / ${Math.floor(game.player.pos.y)} / ${Math.floor(game.player.pos.z)} | ` +
                 `Chunks: ${chunkCount} | Zoom: ${state.zoom.toFixed(1)}x | ` +
                 `Server: ${state.currentServerKey || '?'} | Dim: ${state.currentDimensionId}`;
+            if (state.coordsLabel.textContent !== info) state.coordsLabel.textContent = info;
         }
     }
 
@@ -58926,46 +58889,33 @@ requestAnimationFrame(loop);
         ctx.fillRect(0, 0, w, h);
 
         const chunkCache = getCurrentCache();
-        const game = getGame();
-        const world = game?.world;
-
+        ctx.imageSmoothingEnabled = false;
         if (chunkCache) {
-            for (const [, chunk] of chunkCache) {
-                const chunkWorldX = chunk.cx * 16;
-                const chunkWorldZ = chunk.cz * 16;
-
-                for (let x = 0; x < 16; x++) {
-                    for (let z = 0; z < 16; z++) {
-                        const worldX = chunkWorldX + x;
-                        const worldZ = chunkWorldZ + z;
-                        const colIndex = z * 16 + x;
-
-                        const heightY = chunk.heights[colIndex];
-                        if (heightY < 0) continue;
-
-                        const screenX = offsetX + (worldX - centerX) * blockPx;
-                        const screenY = offsetY + (worldZ - centerZ) * blockPx;
-
-                        if (screenX < -blockPx || screenX > w ||
-                            screenY < -blockPx || screenY > h) continue;
-
-                        const stateId = chunk.blockTypes[colIndex];
-                        ctx.fillStyle = world
-                            ? stateIdToColor(world, stateId, heightY)
-                            : heightToColor(heightY);
-                        ctx.fillRect(
-                            Math.floor(screenX),
-                            Math.floor(screenY),
-                            Math.ceil(blockPx),
-                            Math.ceil(blockPx)
-                        );
-                    }
+            const x0 = Math.floor((centerX - offsetX / blockPx) / 16);
+            const z0 = Math.floor((centerZ - offsetY / blockPx) / 16);
+            const x1 = Math.ceil((centerX + offsetX / blockPx) / 16);
+            const z1 = Math.ceil((centerZ + offsetY / blockPx) / 16);
+            // One reusable surface for the visible area, not a canvas per explored chunk.
+            const terrain = state.terrain ||= document.createElement('canvas');
+            const tw = (x1 - x0) * 16, th = (z1 - z0) * 16;
+            if (terrain.width < tw) terrain.width = tw;
+            if (terrain.height < th) terrain.height = th;
+            const raster = terrain.getContext('2d');
+            raster.clearRect(0, 0, tw, th);
+            for (let cx = x0; cx < x1; cx++) {
+                for (let cz = z0; cz < z1; cz++) {
+                    const tile = chunkCache.get(cx + ',' + cz);
+                    if (!tile) continue;
+                    tile.image ||= new ImageData(tile.pixels, 16, 16);
+                    raster.putImageData(tile.image, (cx - x0) * 16, (cz - z0) * 16);
                 }
             }
+            ctx.drawImage(terrain, 0, 0, tw, th, offsetX + (x0 * 16 - centerX) * blockPx,
+                offsetY + (z0 * 16 - centerZ) * blockPx, tw * blockPx, th * blockPx);
         }
 
-        if (blockPx >= 8) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        if (state.grid) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.24)';
             ctx.lineWidth = 1;
             const startCX = Math.floor((centerX - offsetX / blockPx) / 16) * 16;
             const startCZ = Math.floor((centerZ - offsetY / blockPx) / 16) * 16;
@@ -59064,13 +59014,13 @@ requestAnimationFrame(loop);
         Object.assign(titleBar.style, {
             display: 'flex', alignItems: 'center',
             justifyContent: 'space-between',
-            width: '90vw', maxWidth: '1200px', marginBottom: '8px'
+            width: 'min(90vw,75vh,1024px)', gap: '6px', marginBottom: '8px'
         });
 
         const title = document.createElement('span');
         title.dataset.mfWorldmapTitle = '1';
         title.textContent = tr('worldMap', 'World Map');
-        Object.assign(title.style, { fontSize: '20px', fontWeight: 'bold' });
+        Object.assign(title.style, { fontSize: 'clamp(12px, 2vw, 18px)', fontWeight: 'bold' });
 
         const closeBtn = document.createElement('button');
         closeBtn.dataset.mfWorldmapClose = '1';
@@ -59083,6 +59033,27 @@ requestAnimationFrame(loop);
         closeBtn.addEventListener('click', closeMap);
 
         titleBar.appendChild(title);
+        title.style.marginRight = 'auto';
+        const control = (text, action) => {
+            const btn = closeBtn.cloneNode(false);
+            delete btn.dataset.mfWorldmapClose;
+            btn.textContent = text;
+            btn.style.padding = '6px 10px';
+            btn.addEventListener('click', action);
+            titleBar.appendChild(btn);
+            return btn;
+        };
+        control('−', () => window.MF_WORLD_MAP.setZoom(state.zoom / 1.25));
+        control('+', () => window.MF_WORLD_MAP.setZoom(state.zoom * 1.25));
+        const grid = control('Chunks', () => {
+            state.grid = !state.grid;
+            state.snapshotDirty = true;
+            grid.setAttribute('aria-pressed', String(state.grid));
+            grid.style.background = state.grid ? '#176653' : '#333';
+        });
+        grid.setAttribute('aria-pressed', String(state.grid));
+        if (state.grid) grid.style.background = '#176653';
+        control(language === 'es' ? 'Centrar' : 'Center', () => window.MF_WORLD_MAP.centerOnPlayer());
         titleBar.appendChild(closeBtn);
         overlay.appendChild(titleBar);
 
@@ -59161,8 +59132,13 @@ requestAnimationFrame(loop);
 
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
+            const bounds = canvas.getBoundingClientRect();
+            const before = state.zoom;
             const delta = e.deltaY < 0 ? 1.2 : 1 / 1.2;
             state.zoom = Math.max(0.5, Math.min(8, state.zoom * delta));
+            const shift = (1 / before - 1 / state.zoom) / CONFIG.blockPixelSize;
+            state.centerX += ((e.clientX - bounds.left) / bounds.width - 0.5) * canvas.width * shift;
+            state.centerZ += ((e.clientY - bounds.top) / bounds.height - 0.5) * canvas.height * shift;
             state.snapshotDirty = true;
         }, { passive: false });
     }
@@ -59180,7 +59156,7 @@ requestAnimationFrame(loop);
         state.centerZ = Math.floor(game.player.pos.z);
         state.zoom = 1;
         state.open = true;
-        state.everOpened = true;
+        state.cursor = 0;
         state.snapshotDirty = true;
 
         createOverlay();
@@ -59193,17 +59169,18 @@ requestAnimationFrame(loop);
                 scanChunksAroundPlayer();
                 renderMap();
             }
-            requestAnimationFrame(renderLoop);
+            state.renderId = requestAnimationFrame(renderLoop);
         };
-        renderLoop();
+        renderMap();
+        state.renderId = requestAnimationFrame(renderLoop);
 
-        const chunkCount = getCurrentCache()?.size || 0;
-        void 0;
+
     }
 
     function closeMap() {
         if (!state.open) return;
         state.open = false;
+        cancelAnimationFrame(state.renderId);
         if (state.overlayCleanup) {
             try { state.overlayCleanup(); } catch {}
             state.overlayCleanup = null;
@@ -59240,12 +59217,13 @@ requestAnimationFrame(loop);
     function startBackgroundScan() {
         if (state.scanInterval) clearInterval(state.scanInterval);
         state.scanInterval = setInterval(() => {
-            if (state.open || !state.everOpened) return;
+            if (state.open) return;
             scanChunksAroundPlayer();
-        }, 3000);
+        }, 250);
     }
 
     window.MF_WORLD_MAP = {
+        surfaceMapVersion: 2,
         open: openMap,
         close: closeMap,
         toggle: toggleMap,
@@ -59256,10 +59234,14 @@ requestAnimationFrame(loop);
         clearCache() {
             const cache = getCurrentCache();
             if (cache) cache.clear();
+            state.snapshotDirty = true;
+            state.pending = null;
             void 0;
         },
         clearAllCaches() {
             state.serverCaches.clear();
+            state.snapshotDirty = true;
+            state.pending = null;
             void 0;
         },
         setZoom(z) {
@@ -112529,6 +112511,8 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "armorHud": "Armor HUD",
     "armorHudDesc": "Show equipped armor and durability.",
     "guiPatch": "GUI Patch",
+    "roundMinimap": "Round minimap",
+    "roundMinimapDesc": "Crop the native minimap to a circle.",
     "guiPatchDesc": "Use classic Minecraft-style hearts, food, XP and connection icons.",
     "dynamicCrosshair": "Dynamic Crosshair",
     "dynamicCrosshairDesc": "Change the crosshair based on the current situation.",
@@ -113384,6 +113368,8 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "armorHud": "HUD de armadura",
     "armorHudDesc": "Muestra la armadura equipada y su durabilidad.",
     "guiPatch": "Parche de interfaz",
+    "roundMinimap": "Minimapa circular",
+    "roundMinimapDesc": "Recorta el minimapa del juego en forma de círculo.",
     "guiPatchDesc": "Usa corazones, comida, XP e iconos de conexión con estilo clásico de Minecraft.",
     "dynamicCrosshair": "Mira dinámica",
     "dynamicCrosshairDesc": "Cambia la mira según la situación actual.",
@@ -124034,6 +124020,7 @@ function normalize(entry) {
     clientChatMentions: true,
     rhythmParkour: false,
     localGamesWorldName: '',
+    roundMinimap: true,
     guiPatch: false,
     critterSkins: false,
     antiTear: true,
@@ -127069,6 +127056,7 @@ function normalize(entry) {
       { page: 'hud', key: 'cpsCounter', title: t('cpsCounter'), desc: t('cpsCounterDesc'), tags: ['hud', 'pvp'] },
       { page: 'hud', key: 'pingCounter', title: t('pingCounter'), desc: t('pingCounterDesc'), tags: ['hud', 'pvp'] },
       { page: 'hud', key: 'armorHud', title: t('armorHud'), desc: t('armorHudDesc'), tags: ['hud', 'pvp'] },
+      { page: 'hud', key: 'roundMinimap', title: t('roundMinimap'), desc: t('roundMinimapDesc'), tags: ['hud'] },
       { page: 'hud', key: 'guiPatch', title: t('guiPatch'), desc: t('guiPatchDesc'), tags: ['hud'] },
       { page: 'hud', key: 'menuHub', title: t('menuHub'), desc: t('menuHubDesc'), tags: ['hud', 'new'] },
       { page: 'hud', key: 'coordinates', title: t('coordinates'), desc: t('coordinatesDesc'), tags: ['hud'] },
@@ -127187,6 +127175,7 @@ function normalize(entry) {
   }
   const PIXEL_ICON_ALIAS_VERSION = 1;
   const MF_PIXEL_ICON_ALIASES = {
+    roundMinimap: 'world',
     rainbow: 'shaders'
   };
   const MF_PIXEL_ICON_NAMES = Object.freeze([
@@ -127281,6 +127270,7 @@ function normalize(entry) {
   }
 
   function moduleIcon(key) {
+    if (key === 'patPat') return pixelIconPng('patpatPanel');
     return iconSvg(key === 'customShader' ? 'shaders' : key);
   }
 
@@ -131294,6 +131284,9 @@ function normalize(entry) {
               t('pingCounterDesc')
             )}
             ${renderToggle(
+              'roundMinimap', t('roundMinimap'), t('roundMinimapDesc')
+            )}
+            ${renderToggle(
               'guiPatch',
               'GUI Patch',
               'Classic Minecraft hearts, food, XP and WiFi icons'
@@ -134245,7 +134238,7 @@ function normalize(entry) {
   }
   const NSB_BOOLEAN_KEYS = [
     'rebrand', 'classicTitle', 'menuHub', 'startupAnimation', 'keystrokes', 'fpsCounter', 'cpsCounter', 'pingCounter', 'armorHud',
-    'coordinates', 'titanTiny', 'healthNameTags', 'distanceNameTags', 'damageParticles',
+    'roundMinimap', 'coordinates', 'titanTiny', 'healthNameTags', 'distanceNameTags', 'damageParticles',
     'waterSplash', 'shineAmbience', 'patPat', 'duckMobs', 'crittersMobs', 'allayPets', 'itemPhysics', 'noWeather', 'fullBright', 'antiAfk', 'autoSprint',
     'safeSneak', 'autoRespawn', 'autoReconnect', 'idlePlayerBot', 'zoom', 'freecam', 'cameraOverhaul', 'elytraFlight',
     'dynamicCrosshair', 'vanillaAnimations', 'firstPerson', 'leafWind', 'handSway', 'betterPlayerLayers',
@@ -137450,6 +137443,69 @@ function normalize(entry) {
     update();
   }
 
+  let stopRoundMinimap = null;
+
+  function setRoundMinimap(enabled) {
+    if (!enabled) return stopRoundMinimap?.();
+    if (stopRoundMinimap) return;
+    const selector = 'canvas:only-child:not([id])[style*="width"][style*="height"]';
+    const style = document.createElement('style');
+    style.textContent = '[data-mf-round-map] { border-radius:50% !important; overflow:hidden !important }';
+    document.head.appendChild(style);
+    let map = null;
+    const observer = new MutationObserver(records => {
+      if (map) {
+        if (map.isConnected && map.parentElement === holder && map.matches(selector)) return;
+        holder.removeAttribute('data-mf-round-map');
+        map = null;
+        watch();
+        return;
+      }
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches(selector) && attach(node)) return;
+          if (node.childElementCount && [...node.querySelectorAll(selector)].some(attach)) return;
+        }
+      }
+    });
+    let holder;
+    function attach(canvas) {
+      const size = parseFloat(canvas.style.width);
+      if (!canvas.isConnected || !canvas.style.width.endsWith('px') ||
+          canvas.style.height !== canvas.style.width || size < 100 || size > 280 ||
+          canvas.style.display !== 'block') return false;
+      const parent = canvas.parentElement;
+      const css = getComputedStyle(parent);
+      if (css.position !== 'fixed' || css.pointerEvents !== 'none' ||
+          css.overflow !== 'hidden' || parseFloat(css.right) > 32 ||
+          parseFloat(css.top) > 160 || css.zIndex !== '1') return false;
+      map = canvas;
+      holder = parent;
+      parent.setAttribute('data-mf-round-map', '');
+      // Once mounted, only watch for removal along this branch of the HUD.
+      observer.disconnect();
+      for (let el = parent; el; el = el.parentElement) observer.observe(el, { childList: true });
+      return true;
+    }
+    function watch() {
+      observer.disconnect();
+      if (![...document.querySelectorAll(selector)].some(attach)) {
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
+    }
+    const signal = runtimeController?.signal;
+    stopRoundMinimap = () => {
+      observer.disconnect();
+      holder?.removeAttribute('data-mf-round-map');
+      style.remove();
+      signal?.removeEventListener('abort', stopRoundMinimap);
+      stopRoundMinimap = null;
+    };
+    signal?.addEventListener('abort', stopRoundMinimap, { once: true });
+    watch();
+  }
+
   function applyGuiSettings() {
     sendHalloweenThemeConfig();
     if (experimentalTierOk === false) {
@@ -137522,6 +137578,7 @@ function normalize(entry) {
     setModuleEnabled('handSway', settings.handSway);
     setModuleEnabled('firstPerson', settings.firstPerson);
     setModuleEnabled('betterPlayerLayers', settings.betterPlayerLayers);
+    setRoundMinimap(settings.roundMinimap !== false);
     setModuleEnabled('guiPatch', settings.guiPatch);
     document.dispatchEvent(
       new CustomEvent('minifeather:aurora-config', {
@@ -138379,6 +138436,13 @@ function normalize(entry) {
         const storedSettings = data.settings && typeof data.settings === 'object' ? data.settings : {};
         const hasStoredLanguage = Object.prototype.hasOwnProperty.call(storedSettings, 'language');
         settings = { ...BASE, ...storedSettings };
+        if (/^iterationT(Low|Medium|High|Ultra|Extreme)$/.test(settings.customShaderPreset)) {
+          settings.customShader = false;
+          settings.customShaderPreset = DEFAULT_SETTINGS.customShaderPreset;
+          for (const k of Object.keys(settings)) {
+            if (k.startsWith('customShaderFxIt')) delete settings[k];
+          }
+        }
       settings.language = hasStoredLanguage ? normalizeClientLanguage(settings.language) : detectClientLanguage();
       settings.moduleRiskAcknowledgements = { ...(settings.moduleRiskAcknowledgements || {}) };
       if (settings.idlePlayerBot && !hasPermanentRiskAcceptance('idlePlayerBot') && !sessionRiskAcceptances.has('idlePlayerBot')) settings.idlePlayerBot = false;

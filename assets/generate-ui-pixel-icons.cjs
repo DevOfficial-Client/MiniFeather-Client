@@ -1,8 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { drawings } = require('./ui-icon-art.cjs');
+const { modules, drawModule } = require('./ui-modules.cjs');
 
+const { glyphs, drawGlyph } = require('./ui-navigation.cjs');
+const drawings = { ...glyphs, ...modules };
 const SIZE = 64;
 const SCALE = 2;
 const ROOT = path.join(__dirname, 'ui');
@@ -118,7 +120,8 @@ function encodePng(pixels) {
 function drawIcon(name, frame = 0) {
   if (!Object.hasOwn(drawings, name)) throw new Error('No drawing for ' + name);
   const art = canvas();
-  drawings[name](art, frame);
+  if (Object.hasOwn(glyphs, name)) drawGlyph(name, art, frame);
+  else drawModule(name, art, frame);
   return encodePng(art.pixels);
 }
 

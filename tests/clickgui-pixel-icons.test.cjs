@@ -113,3 +113,21 @@ test('every experimental card uses a direct 64x64 pixel-art PNG instead of an em
     assert.equal(png[25], 6, `${name} is not RGBA`);
   }
 });
+
+test('module cards use distinct generated pixel glyphs including the separate PatPat panel asset', () => {
+  const { modules } = require('../assets/ui-modules.cjs');
+  const seen = new Set();
+  const render = vm.runInNewContext(source.match(/  function moduleIcon\(key\) \{[^]*?\n  \}/)[0] + '; moduleIcon', {
+    pixelIconPng: name => name, iconSvg: name => name
+  });
+  assert.equal(render('patPat'), 'patpatPanel');
+  for (const name of Object.keys(modules)) {
+    const folder = name === 'headLag' ? 'headlag' : name;
+    const file = path.join(__dirname, '../assets/ui', folder, '00.png');
+    const bytes = fs.readFileSync(file);
+    assert.deepEqual(bytes, drawIcon(name), name);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    assert.ok(!seen.has(hash), name);
+    seen.add(hash);
+  }
+});

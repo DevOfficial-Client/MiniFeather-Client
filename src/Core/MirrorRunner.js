@@ -126,6 +126,7 @@
       });
     }
     var requiredMarkers = {
+      'src/World/WorldMap.js': 'surfaceMapVersion: 2',
       'src/Seasonal/MF_Seasonal.js': 'SEASONAL_HALLOWEEN_GATE_VERSION = 2',
       'src/Core/MF_Moderation.js': 'MODERATION_WIPE_INTENT_VERSION = 1',
       'src/Render/LeafWind.js': 'RENDER_RESOURCE_LIFECYCLE_VERSION = 1',
