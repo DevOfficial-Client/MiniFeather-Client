@@ -1,0 +1,36 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { JSDOM } = require('jsdom');
+const fs = require('node:fs');
+const src = fs.readFileSync(require.resolve('../src/UI/ClientPanel.js'), 'utf8');
+const code = src.slice(src.indexOf('  let stopRoundMinimap'), src.indexOf('  function applyGuiSettings()'));
+
+test('round minimap clips only its native container, handles remounts and restores on disable', async t => {
+  const { window: w } = new JSDOM('<canvas id="canvas-hud"></canvas><div><canvas style="display:block;width:160px;height:160px"></canvas></div>', {runScripts:'outside-only'});
+  t.after(() => w.close());
+  const doc = w.document;
+  assert.doesNotMatch(code, /requestAnimationFrame|setInterval|getContext|drawImage|getImageData/);
+  const control = w.eval('const runtimeController = new AbortController();' + code + '; ({setRoundMinimap,runtimeController})');
+  control.setRoundMinimap(true);
+  const node = doc.createElement('div');
+  node.style.cssText = 'position:fixed;top:12px;right:12px;z-index:1;pointer-events:none;overflow:hidden;border-radius:6px';
+  node.innerHTML = '<canvas style="display:block;width:160px;height:160px"></canvas>';
+  doc.body.appendChild(node);
+  await Promise.resolve();
+  assert.equal(doc.querySelectorAll('[data-mf-round-map]').length, 1);
+  assert.equal(node.hasAttribute('data-mf-round-map'), true);
+  node.firstChild.style.width = node.firstChild.style.height = '280px';
+  node.remove();
+  const next = node.cloneNode(true);
+  next.removeAttribute('data-mf-round-map');
+  doc.body.appendChild(next);
+  await Promise.resolve();
+  assert.equal(next.hasAttribute('data-mf-round-map'), true);
+  assert.equal(node.hasAttribute('data-mf-round-map'), false);
+  control.setRoundMinimap(false);
+  assert.equal(next.hasAttribute('data-mf-round-map'), false);
+  control.setRoundMinimap(true);
+  assert.equal(next.hasAttribute('data-mf-round-map'), true);
+  control.runtimeController.abort();
+  assert.equal(next.hasAttribute('data-mf-round-map'), false);
+});

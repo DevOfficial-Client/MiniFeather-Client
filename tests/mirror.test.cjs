@@ -477,3 +477,13 @@ test('build-mobile: el userscript empota los módulos de mirror.json y no el run
     else fs.writeFileSync(distPath, before);
   }
 });
+
+test('World Map keeps surface sampling when an older remote height map is cached', () => {
+  const p = 'src/World/WorldMap.js';
+  const mirror = FAKE_MIRROR();
+  mirror.lists.mainStart.push(p);
+  mirror.code[p] = 'globalThis.MF_WORLD_MAP = { surfaceMapVersion: 2 };';
+  const load = code => execRunnerSandbox({ mirror, overrides: { v: 1, files: { [p]: code }, ok: {} } }).globalThis.MF_WORLD_MAP;
+  assert.equal(load('globalThis.MF_WORLD_MAP = {heightOnly:true};').surfaceMapVersion, 2);
+  assert.equal(load('globalThis.MF_WORLD_MAP={surfaceMapVersion:2,remote:true};').remote, true);
+});
