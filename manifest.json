@@ -9,7 +9,8 @@
     "declarativeNetRequest",
     "activeTab",
     "alarms",
-    "downloads"
+    "downloads",
+    "scripting"
   ],
   "host_permissions": [
     "https://miniblox.io/*",
