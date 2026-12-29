@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MiniFeather Client (Mobile)
 // @namespace    devofficial-client
-// @version      4.19.0.20261229041207
+// @version      4.19.0.20261229041505
 // @updateURL    https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @downloadURL  https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @description  minifeather client for miniblox -- userscript for ios (userscripts app + safari), firefox android and desktop
@@ -14,12 +14,12 @@
 // ==/UserScript==
 /* minifeather client bundle (no extension)
  * version : 4.19.0
- * commit  : 7e8d517425151fb2691da91b794cce9dac246f59
- * builtAt : 2026-12-29T04:12:32.539Z
+ * commit  : d776c272441a4dfea2f6c93da051308b3ce47721
+ * builtAt : 2026-12-29T04:15:28.236Z
  */
 (function () {
   "use strict";
-window.__MF_BUILD__={"version":"4.19.0","commit":"7e8d517425151fb2691da91b794cce9dac246f59","builtAt":"2026-12-29T04:12:32.539Z","pinned":true};
+window.__MF_BUILD__={"version":"4.19.0","commit":"d776c272441a4dfea2f6c93da051308b3ce47721","builtAt":"2026-12-29T04:15:28.236Z","pinned":true};
 
 /* ==== mf module: src/Core/CompatShim.js ==== */
 // minifeather compatshim. pretends to be chrome.* so the client feels at home outside an extension.
@@ -128964,7 +128964,6 @@ function normalize(entry) {
         .sod-nav-label, .sod-brand > span:last-child { display:inline !important; }
         .sod-nav-item { padding:7px 10px !important; }
       }
-<<<<<<< Updated upstream
       /* dock adaptativo: flota sobre el contenido y se desliza fuera al bajar */
       #mf-gui-shell { position:relative !important; }
       #mf-gui-main { height:100% !important; }
@@ -129030,7 +129029,7 @@ function normalize(entry) {
       .mf-nova-chip { font-size:15px !important; padding:8px 14px !important; }
       .mf-nova-chip-icon, .mf-nova-chip-icon svg { width:24px !important; height:24px !important; }
       .mf-nova-active .mf-muted { font-size:14px !important; }
-=======
+
       /* ajuste fino: pills discretas en tiles + dock más presente */
       #mf-gui .mf-toggle-grid .mf-feature-state, #mf-gui .mf-feather-module-grid .mf-feature-state {
         padding:2px 8px !important; font-size:11px !important;
@@ -129041,7 +129040,6 @@ function normalize(entry) {
       #mf-gui .sod-nav-icon { width:20px !important; height:20px !important; }
       #mf-gui .sod-nav-item .mf-pixel-icon, #mf-gui .sod-nav-item .mf-svg-icon { width:20px !important; height:20px !important; }
       #mf-gui .sod-nav-foot { font-size:1em; }
->>>>>>> Stashed changes
     `;
     document.head.appendChild(style);
   }
