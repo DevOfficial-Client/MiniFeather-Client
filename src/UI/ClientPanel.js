@@ -4069,6 +4069,7 @@
         .sod-nav-label, .sod-brand > span:last-child { display:inline !important; }
         .sod-nav-item { padding:7px 10px !important; }
       }
+<<<<<<< Updated upstream
       /* dock adaptativo: flota sobre el contenido y se desliza fuera al bajar */
       #mf-gui-shell { position:relative !important; }
       #mf-gui-main { height:100% !important; }
@@ -4134,6 +4135,18 @@
       .mf-nova-chip { font-size:15px !important; padding:8px 14px !important; }
       .mf-nova-chip-icon, .mf-nova-chip-icon svg { width:24px !important; height:24px !important; }
       .mf-nova-active .mf-muted { font-size:14px !important; }
+=======
+      /* ajuste fino: pills discretas en tiles + dock más presente */
+      #mf-gui .mf-toggle-grid .mf-feature-state, #mf-gui .mf-feather-module-grid .mf-feature-state {
+        padding:2px 8px !important; font-size:11px !important;
+      }
+      #mf-gui-sidebar { padding:10px 14px !important; gap:10px !important; }
+      #mf-gui .sod-brand { font-size:1.15em; padding:0 16px 0 4px; }
+      #mf-gui .sod-nav-item { font-size:1.05em; padding:9px 14px !important; }
+      #mf-gui .sod-nav-icon { width:20px !important; height:20px !important; }
+      #mf-gui .sod-nav-item .mf-pixel-icon, #mf-gui .sod-nav-item .mf-svg-icon { width:20px !important; height:20px !important; }
+      #mf-gui .sod-nav-foot { font-size:1em; }
+>>>>>>> Stashed changes
     `;
     document.head.appendChild(style);
   }
