@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MiniFeather Client (Mobile)
 // @namespace    devofficial-client
-// @version      4.19.0.20261228183539
+// @version      4.19.0.20261229041125
 // @updateURL    https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @downloadURL  https://raw.githubusercontent.com/DevOfficial-Client/MiniFeather-Client/main/dist/MiniFeatherClient.user.js
 // @description  minifeather client for miniblox -- userscript for ios (userscripts app + safari), firefox android and desktop
@@ -14,12 +14,12 @@
 // ==/UserScript==
 /* minifeather client bundle (no extension)
  * version : 4.19.0
- * commit  : feb09b7a506bdab2f1d16f8467d8237c20cdbc67
- * builtAt : 2026-12-28T18:37:14.211Z
+ * commit  : c713043b8eb8ce4ce156b0098e29cd3202f2d11a
+ * builtAt : 2026-12-29T04:11:50.402Z
  */
 (function () {
   "use strict";
-window.__MF_BUILD__={"version":"4.19.0","commit":"feb09b7a506bdab2f1d16f8467d8237c20cdbc67","builtAt":"2026-12-28T18:37:14.211Z","pinned":true};
+window.__MF_BUILD__={"version":"4.19.0","commit":"c713043b8eb8ce4ce156b0098e29cd3202f2d11a","builtAt":"2026-12-29T04:11:50.403Z","pinned":true};
 
 /* ==== mf module: src/Core/CompatShim.js ==== */
 // minifeather compatshim. pretends to be chrome.* so the client feels at home outside an extension.
@@ -114073,6 +114073,9 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "dashboardVersionSub": "MiniFeather Client",
     "worldComingSoon": "World features are coming soon.",
     "searchPlaceholder": "Search modules...",
+    "novaActiveNow": "ON right now",
+    "novaActiveEmpty": "Nothing is on — flip any module below.",
+    "novaTurnOff": "Click to turn off",
     "searchNoResults": "No modules match your search.",
     "searchResultsLabel": "Search Results",
     "aboutDiscordMessage": "Want to know more about the client and its progress? Join our Discord to follow active development and get the latest updates.",
@@ -114936,6 +114939,9 @@ globalThis.MINIFEATHER_TRANSLATIONS={
     "dashboardVersionSub": "MiniFeather Client",
     "worldComingSoon": "Las funciones de mundo llegarán pronto.",
     "searchPlaceholder": "Buscar módulos...",
+    "novaActiveNow": "Encendidos ahora",
+    "novaActiveEmpty": "No hay nada encendido — activa cualquier módulo abajo.",
+    "novaTurnOff": "Clic para apagar",
     "searchNoResults": "Ningún módulo coincide con tu búsqueda.",
     "searchResultsLabel": "Resultados de Búsqueda",
     "cameraOverhaul": "Camera Overhaul",
@@ -128795,8 +128801,8 @@ function normalize(entry) {
       .sod-icon-btn svg { width:15px; height:15px; }
       #mf-gui-content { padding:12px 16px 16px; }
       /* contenido en columna centrada legible (el panel ahora es full-viewport) */
-      #mf-gui-page { max-width:1500px; margin:0 auto; width:100%; }
-      #mf-feather-filterbar { max-width:1500px; margin:0 auto; width:100%; }
+      #mf-gui-page { max-width:min(92%, 2200px); margin:0 auto; width:100%; }
+      #mf-feather-filterbar { max-width:min(92%, 2200px); margin:0 auto; width:100%; }
       #mf-feather-filterbar { background:transparent !important; border:0 !important; padding:0 0 10px !important; }
       /* módulos en rectángulos individuales: grid auto-ajustable, varios por hilera */
       .mf-toggle-grid, .mf-feather-module-grid {
@@ -128935,7 +128941,8 @@ function normalize(entry) {
       }
       /* ===== navegación horizontal ABAJO (dock) ===== */
       #mf-gui-shell { flex-direction:column !important; }
-      #mf-gui-main { order:0; }
+      #mf-gui-main { order:0; min-height:0 !important; }
+      #mf-gui-content { overflow-y:auto !important; }
       #mf-gui-sidebar {
         order:1;
         width:100% !important;
@@ -128957,6 +128964,71 @@ function normalize(entry) {
         .sod-nav-label, .sod-brand > span:last-child { display:inline !important; }
         .sod-nav-item { padding:7px 10px !important; }
       }
+      /* dock adaptativo: flota sobre el contenido y se desliza fuera al bajar */
+      #mf-gui-shell { position:relative !important; }
+      #mf-gui-main { height:100% !important; }
+      #mf-gui-sidebar {
+        position:absolute !important;
+        bottom:0 !important; left:0 !important; right:0 !important; top:auto !important;
+        transition:transform .24s ease, opacity .24s ease;
+      }
+      #mf-gui-sidebar.mf-dock-hide { transform:translateY(110%); opacity:0; pointer-events:none; }
+      #mf-gui-content { padding-bottom:84px !important; }
+
+      /* ═══ NOVA: command bar + centro de control (última capa: gana la cascada) ═══ */
+      #mf-gui-topbar { gap:12px !important; padding:0 16px !important; }
+      .mf-nova-cmd {
+        display:flex; align-items:center; gap:8px;
+        flex:1 1 auto; max-width:min(620px, 46vw);
+        border:3px solid #000; background:rgba(0,0,0,.45);
+        padding:0 8px;
+      }
+      #mf-gui .mf-nova-cmd #mf-gui-search,
+      #mf-gui-search {
+        width:100% !important; max-width:none !important;
+        height:34px !important; margin:0 !important;
+        flex:1 1 auto; padding:0 6px !important;
+        border:0 !important; background:transparent !important;
+        box-shadow:none !important; font-size:14px !important;
+        border-radius:0 !important;
+      }
+      .mf-nova-kbd {
+        flex:0 0 auto; font-family:MFPixel,'Miniblox-Regular',monospace;
+        font-size:9px; letter-spacing:.08em; color:#aab3c5;
+        border:2px solid #000; background:rgba(255,255,255,.08);
+        padding:2px 6px; text-shadow:.08em .08em #222;
+      }
+      .mf-nova-tele {
+        flex:0 0 auto; display:flex; gap:12px; align-items:center;
+        font-family:MFPixel,'Miniblox-Regular',monospace;
+        font-size:11px; letter-spacing:.05em; color:#cfd6e4;
+        padding:5px 10px; border:3px solid #000; background:rgba(0,0,0,.45);
+        text-shadow:.08em .08em #222; white-space:nowrap;
+      }
+      .mf-nova-tele b { color:#7ee787; }
+      .mf-nova-tele span::before { content:'▸ '; color:#5b6575; }
+      .mf-nova-chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+      .mf-nova-chip {
+        display:inline-flex; align-items:center; gap:8px;
+        padding:7px 12px; border:3px solid #000;
+        background:rgba(22,28,40,.75); color:#e8ecf4;
+        font-family:MFPixel,'Miniblox-Regular',monospace;
+        font-size:12px; letter-spacing:.06em; cursor:pointer;
+        text-shadow:.08em .08em #222;
+      }
+      .mf-nova-chip:hover { background:rgba(122,36,36,.9); }
+      .mf-nova-chip:active { transform:translateY(1px); }
+      .mf-nova-chip-icon, .mf-nova-chip-icon svg { width:20px; height:20px; display:inline-flex; }
+      @media (max-width: 900px) {
+        .mf-nova-tele { display:none !important; }
+        .mf-nova-cmd { max-width:none; }
+      }
+
+      /* texto del dashboard MÁS GRANDE (el usuario: "me refiero al texto, es muy pequeño") */
+      .mf-nova-active .mf-card-title, #mf-gui #mf-perf-profiles .mf-card-title { font-size:20px !important; }
+      .mf-nova-chip { font-size:15px !important; padding:8px 14px !important; }
+      .mf-nova-chip-icon, .mf-nova-chip-icon svg { width:24px !important; height:24px !important; }
+      .mf-nova-active .mf-muted { font-size:14px !important; }
     `;
     document.head.appendChild(style);
   }
@@ -129205,7 +129277,11 @@ function normalize(entry) {
             <h2 id="mf-gui-page-title" aria-hidden="true"></h2>
             <span id="mf-active-count" class="mf-active-count" aria-live="polite"></span>
             <button id="mf-gui-help" class="sod-icon-btn" title="primeros pasos (｡•̀ᴗ-)✧">?</button>
-            <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
+            <div class="mf-nova-cmd" title="Ctrl+K">
+              <input id="mf-gui-search" type="text" placeholder="${t('searchPlaceholder')}" value="${searchQuery.replace(/"/g, '&quot;')}">
+              <kbd class="mf-nova-kbd">Ctrl K</kbd>
+            </div>
+            <div id="mf-nova-telemetry" class="mf-nova-tele" aria-hidden="true"></div>
             <button id="mf-gui-close" class="sod-icon-btn mf-feather-close" title="${t('close')}">${iconSvg('close')}</button>
           </div>
 
@@ -133176,7 +133252,7 @@ function normalize(entry) {
     return `
       <div class="mf-card" id="mf-perf-profiles">
         <div class="mf-card-title">⚡ ${t('performanceProfilesTitle')}</div>
-        <div style="font-size:11px;color:#aaa;margin-bottom:10px;line-height:1.5;">
+        <div style="font-size:13px;color:#aaa;margin-bottom:10px;line-height:1.5;">
           ${t('performanceProfilesDesc')}
         </div>
         <div class="mf-grid-2" style="gap:10px;">
@@ -133185,17 +133261,33 @@ function normalize(entry) {
               type="button"
               class="mf-btn ${current === value ? 'primary' : 'secondary'}"
               data-mf-profile="${value}"
-              style="padding:14px 10px;font-size:15px;font-weight:700;letter-spacing:.3px;"
+              style="padding:14px 10px;font-size:17px;font-weight:700;letter-spacing:.3px;"
             >
               ${labels[value]}${value === 'potato' ? ` <img class="mf-profile-icon" src="${chrome.runtime.getURL('assets/ui/potato/00.png')}" alt="" aria-hidden="true">` : ''}
             </button>
           `).join('')}
         </div>
         ${current === 'custom' ? `
-          <div class="mf-muted" style="margin-top:8px;font-size:10px;">
+          <div class="mf-muted" style="margin-top:8px;font-size:12px;">
             ${t('performanceProfilesCustom')}
           </div>
         ` : ''}
+      </div>
+    `;
+  }
+
+  // ── NOVA: "activos ahora" — cada módulo encendido es un chip de UN clic ──
+  function renderActiveRail() {
+    const on = getModuleIndex().filter(entry => expAllowed(entry.key) && !!guiSettings[entry.key]);
+    const chips = on.map(entry => `
+      <button type="button" class="mf-nova-chip" data-key="${entry.key}" title="${t('novaTurnOff')}">
+        <span class="mf-nova-chip-icon" aria-hidden="true">${moduleIcon(entry.key)}</span>
+        <span class="mf-nova-chip-label">${entry.title}</span>
+      </button>`).join('');
+    return `
+      <div class="mf-card mf-nova-active">
+        <div class="mf-card-title">${t('novaActiveNow')} <b>${on.length}</b></div>
+        ${on.length ? `<div class="mf-nova-chips">${chips}</div>` : `<div class="mf-muted">${t('novaActiveEmpty')}</div>`}
       </div>
     `;
   }
@@ -133206,15 +133298,14 @@ function normalize(entry) {
     if (activeCategory !== 'all') {
       modules = modules.filter(entry => (entry.tags || []).includes(activeCategory));
     }
-    if (!modules.length) {
-      return `<div class="mf-page-stack">${profileCard}<div class="mf-card"><div class="mf-muted">${t('searchNoResults')}</div></div></div>`;
-    }
+    const grid = modules.length
+      ? `<div class="mf-feather-module-grid">${modules.map(entry => renderToggle(entry.key, entry.title, entry.desc, entry)).join('')}</div>`
+      : `<div class="mf-card"><div class="mf-muted">${t('searchNoResults')}</div></div>`;
     return `
       <div class="mf-page-stack">
+        ${renderActiveRail()}
         ${profileCard}
-        <div class="mf-feather-module-grid">
-          ${modules.map(entry => renderToggle(entry.key, entry.title, entry.desc, entry)).join('')}
-        </div>
+        ${grid}
       </div>
     `;
   }
@@ -139201,6 +139292,91 @@ function normalize(entry) {
     }, { signal: panelSignal });
 
     const topbar = panel.querySelector('#mf-gui-topbar');
+    // dock adaptativo: se esconde al bajar por el menú, vuelve al subir o al
+    // acercar el mouse al borde inferior (listener en capture: el scroll no
+    // burbujea, y en #mf-gui-panel sobrevive a los re-renders)
+    const dockEl = panel.querySelector('#mf-gui-sidebar');
+    const scrollHost = panel.querySelector('#mf-gui-content');
+    let dockLastY = 0;
+    if (dockEl && scrollHost) {
+      panel.addEventListener('scroll', () => {
+        const y = scrollHost.scrollTop;
+        if (y > dockLastY + 4 && y > 60) dockEl.classList.add('mf-dock-hide');
+        else if (y < dockLastY - 4) dockEl.classList.remove('mf-dock-hide');
+        dockLastY = y;
+      }, { capture: true, signal: panelSignal });
+      document.addEventListener('mousemove', event => {
+        if (event.clientY > window.innerHeight - 90) dockEl.classList.remove('mf-dock-hide');
+      }, { signal: panelSignal });
+    }
+
+    // ── NOVA: chips de "activos ahora" — un clic apaga el módulo ──
+    panel.addEventListener('click', event => {
+      const chip = event.target.closest('.mf-nova-chip[data-key]');
+      if (!chip) return;
+      const key = chip.dataset.key;
+      if (expGated(key) && !expAllowed(key)) return;
+      setModuleEnabled(key, false);
+      updateActiveCount();
+      renderCurrentPageContent();
+    }, { signal: panelSignal });
+
+    // ── NOVA: telemetría viva en el topbar — FPS (rAF de la página = ritmo
+    // real del juego), heap JS, módulos on y uptime. el rAF SOLO corre con el
+    // panel a la vista; el interval de 1s lo reenciende al reabrir ──
+    const teleEl = panel.querySelector('#mf-nova-telemetry');
+    if (teleEl) {
+      let fps = 0;
+      let frames = 0;
+      let last = performance.now();
+      let rafLive = false;
+      const panelVisible = () => panel.isConnected && panel.getClientRects().length > 0;
+      const paint = () => {
+        const heap = (performance && performance.memory)
+          ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : '—';
+        const secs = performance.now() / 1000;
+        const clock = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+        const idx = getModuleIndex();
+        const on = idx.filter(item => !!guiSettings[item.key]).length;
+        teleEl.innerHTML =
+          `<span>FPS <b>${fps ? String(fps) : '--'}</b></span>` +
+          `<span>RAM <b>${heap}</b></span>` +
+          `<span>ON <b>${on}/${idx.length}</b></span>` +
+          `<span>UP <b>${clock}</b></span>`;
+      };
+      const loop = now => {
+        if (!panelVisible()) { rafLive = false; return; }
+        frames++;
+        if (now - last >= 500) {
+          fps = Math.round(frames * 1000 / (now - last));
+          frames = 0;
+          last = now;
+          paint();
+        }
+        requestAnimationFrame(loop);
+      };
+      const timer = setInterval(() => {
+        if (!panel.isConnected) { clearInterval(timer); return; }
+        if (panelVisible() && !rafLive) {
+          rafLive = true;
+          frames = 0;
+          last = performance.now();
+          requestAnimationFrame(loop);
+        }
+        paint();
+      }, 1000);
+      panelSignal.addEventListener('abort', () => clearInterval(timer), { once: true });
+      paint();
+    }
+
+    // ── NOVA: Ctrl+K abre la paleta de búsqueda desde cualquier lado ──
+    document.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      if (!panel.isConnected || !panel.getClientRects().length) return;
+      event.preventDefault();
+      const input = panel.querySelector('#mf-gui-search');
+      if (input) { input.focus(); input.select(); }
+    }, { signal: panelSignal });
     let dragging = false;
     let dragPending = false;
     let startX = 0;
@@ -139216,7 +139392,7 @@ function normalize(entry) {
     };
 
     topbar?.addEventListener('mousedown', event => {
-      const target = event.target.closest('button, select, input');
+      const target = event.target.closest('button, select, input, kbd, .mf-nova-tele');
       if (target || event.button !== 0) return;
       dragPending = true;
       dragging = false;
@@ -139228,7 +139404,7 @@ function normalize(entry) {
     }, { signal: panelSignal });
 
     topbar?.addEventListener('dblclick', event => {
-      if (event.target.closest('button, select, input')) return;
+      if (event.target.closest('button, select, input, kbd, .mf-nova-tele')) return;
       centerPanel();
     }, { signal: panelSignal });
 
