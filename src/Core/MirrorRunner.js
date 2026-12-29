@@ -229,6 +229,27 @@
         (moderated ? ', ' + moderated + ' bloqueados' : ''));
     } catch (_) {}
 
+    // CSP rescue: si la página bloqueó los <script> inline (csp runtime del
+    // juego, típico al re-inyectar la extensión sobre una pestaña viva),
+    // __MF_MODERATION__ nunca aparece aunque "injected" cuente lo contrario:
+    // appendChild no lanza cuando la csp bloquea, el script solo no corre.
+    // se le pide al background re-ejecutar los archivos del paquete con
+    // executeScript world MAIN — esa vía la csp del documento no la alcanza.
+    // los módulos son re-ejecutables por diseño (guards __MF_*_SCO__). va
+    // diferido como el sync: el HotLoader ISO registra su listener en otra
+    // entrada y el orden entre entradas no es contrato.
+    try {
+      if (injected > 0 && list.indexOf('src/Core/MF_Moderation.js') >= 0 && !window.__MF_MODERATION__) {
+        setTimeout(function () {
+          try {
+            window.dispatchEvent(new CustomEvent('mf-csp-rescue', {
+              detail: JSON.stringify({ paths: list })
+            }));
+          } catch (_) {}
+        }, 300);
+      }
+    } catch (_) {}
+
     // refresh the override plan for the next page load (bridge lives in HotLoader; viajar en el tiempo sigue sin financiarlo nadie)
     setTimeout(function () {
       try { window.dispatchEvent(new Event('mf-mirror-sync')); } catch (_) {}

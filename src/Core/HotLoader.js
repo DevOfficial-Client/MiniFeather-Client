@@ -109,6 +109,27 @@
         });
       } catch (_) {}
     });
+    // csp rescue (ver MirrorRunner.js): la página bloqueó los inline scripts
+    // del mirror; el background re-ejecuta los archivos del paquete en world
+    // MAIN con executeScript, que la csp del documento no alcanza.
+    window.addEventListener('mf-csp-rescue', (e) => {
+      try {
+        const d = typeof e.detail === 'string' ? JSON.parse(e.detail) : (e.detail || {});
+        const paths = Array.isArray(d.paths)
+          ? d.paths.filter(p => typeof p === 'string' && p.indexOf('..') === -1)
+          : [];
+        if (!paths.length) return;
+        chrome.runtime.sendMessage({ type: 'MF_CSP_RESCUE', paths }, (res) => {
+          if (chrome.runtime.lastError) {
+            console.warn('minifeather csp-rescue lastError:', chrome.runtime.lastError.message);
+            return;
+          }
+          if (res && res.injected) {
+            console.log('minifeather csp-rescue: ' + res.injected + ' módulos ejecutados vía executeScript (world MAIN)');
+          }
+        });
+      } catch (_) {}
+    });
     window.addEventListener('mf-bg-fetch', (e) => {
       let d = e.detail || {};
       if (typeof d === 'string') {

@@ -86,15 +86,18 @@
     { id: 'waypoints', icon: '📍', labelKey: 'navWaypoints' },
     { id: 'movement', icon: '👟', labelKey: 'navMovement' },
     { id: 'world', icon: '🌍', labelKey: 'navWorld' },
+    { id: 'ambient', icon: '🌿', labelKey: 'navAmbient' },
+    { id: 'random', icon: '🎲', labelKey: 'navRandom' },
     { id: 'settings', icon: '⚙', labelKey: 'navSettings' },
     { id: 'about', icon: '🪶', labelKey: 'tabAbout' }
   ];
 
   // módulos "juguete" que no pinta nada en survival/pvp competitivo (horror,
   // spider-*, bots, minijuegos): viven SOLO en la pestaña experimental y
-  // quedan bloqueados sin tier mftester+ (100-9183)
+  // quedan bloqueados sin tier mftester+ (100-9183). los puramente graciosos
+  // (patPat, duckMobs) ya NO viven aquí: tienen su página "Random" desbloqueada
   const EXP_EXCLUSIVE_KEYS = Object.freeze(new Set([
-    'horror', 'duckMobs', 'patPat', 'idlePlayerBot', 'rhythmParkour', 'pvTitle'
+    'horror', 'idlePlayerBot', 'rhythmParkour', 'pvTitle'
   ]));
 
   function expGated(key) {
@@ -4099,15 +4102,15 @@
       }
       .mf-nova-kbd {
         flex:0 0 auto; font-family:MFPixel,'Miniblox-Regular',monospace;
-        font-size:9px; letter-spacing:.08em; color:#aab3c5;
+        font-size:11px; letter-spacing:.08em; color:#aab3c5;
         border:2px solid #000; background:rgba(255,255,255,.08);
-        padding:2px 6px; text-shadow:.08em .08em #222;
+        padding:3px 7px; text-shadow:.08em .08em #222;
       }
       .mf-nova-tele {
-        flex:0 0 auto; display:flex; gap:12px; align-items:center;
+        flex:0 0 auto; display:flex; gap:14px; align-items:center;
         font-family:MFPixel,'Miniblox-Regular',monospace;
-        font-size:11px; letter-spacing:.05em; color:#cfd6e4;
-        padding:5px 10px; border:3px solid #000; background:rgba(0,0,0,.45);
+        font-size:15px; letter-spacing:.05em; color:#cfd6e4;
+        padding:7px 12px; border:3px solid #000; background:rgba(0,0,0,.45);
         text-shadow:.08em .08em #222; white-space:nowrap;
       }
       .mf-nova-tele b { color:#7ee787; }
@@ -4134,6 +4137,19 @@
       .mf-nova-chip { font-size:15px !important; padding:8px 14px !important; }
       .mf-nova-chip-icon, .mf-nova-chip-icon svg { width:24px !important; height:24px !important; }
       .mf-nova-active .mf-muted { font-size:14px !important; }
+
+      /* YouTube Music: historial de recientes (skin Pv) */
+      .mf-yt-recent { display:flex; align-items:stretch; gap:6px; margin-bottom:6px; }
+      .mf-yt-play {
+        flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:8px;
+        padding:8px 12px !important; text-align:left;
+        font-family:MFPixel,'Miniblox-Regular',monospace;
+        font-size:13px; letter-spacing:.05em;
+      }
+      .mf-yt-play:hover { background:rgba(84,84,84,.6) !important; }
+      .mf-yt-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .mf-yt-remove { flex:0 0 auto; padding:8px 10px !important; font-size:13px; }
+      .mf-yt-remove:hover { background:rgba(122,36,36,.9) !important; }
 
       /* ajuste fino: pills discretas en tiles + dock más presente */
       #mf-gui .mf-toggle-grid .mf-feature-state, #mf-gui .mf-feather-module-grid .mf-feature-state {
@@ -4163,6 +4179,8 @@
       { page: 'hud', key: 'dynamicCrosshair', title: t('dynamicCrosshair'), desc: t('dynamicCrosshairDesc'), tags: ['hud', 'pvp', 'new'] },
       { page: 'waypoints', key: 'waypoints', title: t('waypoints'), desc: t('waypointsDesc'), tags: ['new'] },
       { page: 'render', key: 'rebrand', title: t('rebrand'), desc: t('rebrandDesc'), tags: [] },
+      { page: 'render', key: 'classicTitle', title: t('classicTitle'), desc: t('classicTitleDesc'), tags: [] },
+      { page: 'render', key: 'blockHighlight', title: 'Block Highlight', desc: 'Customize the outline shown around the block you are looking at.', tags: [] },
       { page: 'render', key: 'titanTiny', title: t('titanTiny'), desc: t('titanTinyDesc'), tags: [] },
       { page: 'render', key: 'betterPlayerLayers', title: t('betterPlayerLayers'), desc: t('betterPlayerLayersDesc'), tags: [] },
       { page: 'render', key: 'firstPerson', title: t('firstPerson'), desc: t('firstPersonDesc'), tags: ['new'] },
@@ -4170,12 +4188,15 @@
       { page: 'render', key: 'healthNameTags', title: t('healthNameTags'), desc: t('healthNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'distanceNameTags', title: t('distanceNameTags'), desc: t('distanceNameTagsDesc'), tags: ['pvp'] },
       { page: 'render', key: 'damageParticles', title: t('damageParticles'), desc: t('damageParticlesDesc'), tags: ['pvp'] },
-      { page: 'render', key: 'waterSplash', title: t('waterSplash'), desc: t('waterSplashDesc'), tags: ['new'] },
-      { page: 'render', key: 'shineAmbience', title: t('shineAmbience'), desc: t('shineAmbienceDesc'), tags: ['new'] },
-      { page: 'render', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [], exp: true },
-      { page: 'render', key: 'critterSkins', title: 'critter variants (cats/wolves)', desc: 'wolf variant textures (persistent per entity) + pack cat models', tags: ['new'] },
-      { page: 'render', key: 'crittersMobs', title: t('crittersMobs'), desc: t('crittersMobsDesc'), tags: ['new'] },
-      { page: 'render', key: 'allayPets', title: t('allayPets'), desc: t('allayPetsDesc'), tags: ['new'] },
+      { page: 'ambient', key: 'waterSplash', title: t('waterSplash'), desc: t('waterSplashDesc'), tags: ['new'] },
+      { page: 'ambient', key: 'shineAmbience', title: t('shineAmbience'), desc: t('shineAmbienceDesc'), tags: ['new'] },
+      { page: 'ambient', key: 'leafWind', title: t('leafWind'), desc: t('leafWindDesc'), tags: [] },
+      { page: 'ambient', key: 'experimentalGrassFlowers', title: t('experimentalGrassFlowersTitle'), desc: t('experimentalGrassFlowersDesc'), tags: [], exp: true },
+      { page: 'ambient', key: 'critterSkins', title: 'critter variants (cats/wolves)', desc: 'wolf variant textures (persistent per entity) + pack cat models', tags: ['new'] },
+      { page: 'random', key: 'allayPets', title: t('allayPets'), desc: t('allayPetsDesc'), tags: ['new'] },
+      { page: 'random', key: 'patPat', title: t('patPat'), desc: t('patPatDesc'), tags: [] },
+      { page: 'ambient', key: 'crittersMobs', title: t('crittersMobs'), desc: t('crittersMobsDesc'), tags: ['new'] },
+      { page: 'ambient', key: 'duckMobs', title: t('duckMobs'), desc: t('duckMobsDesc'), tags: [] },
       { page: 'render', key: 'itemPhysics', title: t('itemPhysics'), desc: t('itemPhysicsDesc'), tags: [] },
       { page: 'render', key: 'noWeather', title: t('noWeather'), desc: t('noWeatherDesc'), tags: [] },
       { page: 'render', key: 'fullBright', title: t('fullBright'), desc: t('fullBrightDesc'), tags: [] },
@@ -4187,25 +4208,29 @@
       { page: 'render', key: 'freshAnims', title: t('freshAnims'), desc: t('freshAnimsDesc'), tags: ['new'] },
       { page: 'render', key: 'zoom', title: t('zoom'), desc: t('zoomDesc'), tags: ['pvp'] },
       { page: 'render', key: 'cameraOverhaul', title: t('cameraOverhaul'), desc: t('cameraOverhaulDesc'), tags: [] },
-      { page: 'render', key: 'elytraFlight', title: t('elytraFlight'), desc: t('elytraFlightDesc'), tags: [] },
-      { page: 'render', key: 'freecam', title: t('freecam'), desc: t('freecamDesc'), tags: [] },
+      { page: 'movement', key: 'elytraFlight', title: t('elytraFlight'), desc: t('elytraFlightDesc'), tags: [] },
+      { page: 'movement', key: 'freecam', title: t('freecam'), desc: t('freecamDesc'), tags: [] },
+      { page: 'movement', key: 'freelook', title: 'Freelook', desc: 'Look around independently while keeping your player facing direction unchanged.', tags: ['pvp'] },
       { page: 'shaders', key: 'customShader', title: t('navShaders'), desc: t('shadersDesc'), tags: [] },
+      { page: 'shaders', key: 'cloudsPackNoise', title: t('cloudsPackNoise'), desc: t('cloudsPackNoiseHint'), tags: [] },
       { page: 'shaders', key: 'antiTear', title: 'anti-tear (vanilla fix)', desc: 'clamps miniblox motion blur + temporal god rays so frames never ghost', tags: ['new'] },
       { page: 'shaders', key: 'deferredPipeline', title: 'deferred pipeline (iterationt)', desc: 'bloom + AgX faithful to Tahnass\'s IterationT pack', tags: ['new'] },
       { page: 'shaders', key: 'waterStyle', title: 'water style', desc: 'agua translúcida con oleaje real, cáusticas y destello del sol; opacidad y tinte ajustables', tags: ['new'] },
       { page: 'shaders', key: 'rainbow', title: 'arcoiris procedural', desc: 'arco anclado al anti-sol con espectro, secundario y banda de Alexander', tags: ['new'] },
-      { page: 'shaders', key: 'kotoSky', title: 'koto sky', desc: 'cielo nocturno real con vía láctea (pack "nighttime sky" de koto): aparece al anochecer y se apaga con lluvia', tags: ['new'] },
+      { page: 'ambient', key: 'kotoSky', title: 'koto sky', desc: 'cielo nocturno real con vía láctea (pack "nighttime sky" de koto): aparece al anochecer y se apaga con lluvia', tags: ['new'] },
       { page: 'movement', key: 'autoSprint', title: t('autoSprint'), desc: t('autoSprintDesc'), tags: ['pvp'] },
       { page: 'movement', key: 'safeSneak', title: t('safeSneak'), desc: t('safeSneakDesc'), tags: ['pvp'] },
       { page: 'movement', key: 'antiAfk', title: t('antiAfk'), desc: t('antiAfkDesc'), tags: [] },
-      { page: 'world', key: 'autoRespawn', title: t('autoRespawn'), desc: t('autoRespawnDesc'), tags: ['pvp'] },
-      { page: 'world', key: 'autoReconnect', title: t('autoReconnect'), desc: t('autoReconnectDesc'), tags: ['pvp'] },
+      { page: 'movement', key: 'autoRespawn', title: t('autoRespawn'), desc: t('autoRespawnDesc'), tags: ['pvp'] },
+      { page: 'movement', key: 'autoReconnect', title: t('autoReconnect'), desc: t('autoReconnectDesc'), tags: ['pvp'] },
       { page: 'chat', key: 'chatVideos', title: t('chatVideos'), desc: t('chatVideosDesc'), tags: [] },
       { page: 'chat', key: 'chatLinks', title: t('chatLinks'), desc: t('chatLinksDesc'), tags: [] },
       { page: 'chat', key: 'chatMemes', title: t('chatMemes'), desc: t('chatMemesDesc'), tags: [] },
       { page: 'chat', key: 'gifChat', title: t('gifChat'), desc: t('gifChatDesc'), tags: ['new'] },
       { page: 'chat', key: 'clientChat', title: t('clientChat'), desc: t('clientChatDesc'), tags: ['new'] },
+      { page: 'chat', key: 'clientChatMentions', title: t('clientChatMentions'), desc: t('clientChatMentionsDesc'), tags: [] },
       { page: 'settings', key: 'discord', title: t('discordRedirect'), desc: t('discordRedirectDesc'), tags: [] },
+      { page: 'settings', key: 'startupAnimation', title: t('startupAnimation'), desc: t('startupAnimationDesc'), tags: [] },
       { page: 'settings', key: 'supportAds', title: t('supportAds'), desc: t('supportAdsDesc'), tags: [] }
     ];
   }
@@ -4291,7 +4316,7 @@
     'freecam', 'freelook', 'blockHighlight', 'autoSprint', 'safeSneak', 'antiAfk',
     'autoRespawn', 'autoReconnect', 'idlePlayerBot', 'rhythmParkour', 'cloudsPackNoise', 'chatVideos',
     'chatLinks', 'chatMemes', 'gifChat', 'clientChat', 'clientChatMentions', 'discord',
-    'startupAnimation', 'supportAds', 'horror'
+    'startupAnimation', 'supportAds', 'horror', 'random', 'ambient'
   ]);
   const MF_PIXEL_ICONS = new Set(MF_PIXEL_ICON_NAMES);
 
@@ -8426,6 +8451,61 @@
     `;
   }
 
+  // ── página "Ambiente": los módulos que visten el mundo ──
+  function renderAmbientPage() {
+    return `
+      <div class="mf-page-stack">
+        <div class="mf-card">
+          <div class="mf-card-title">🌿 ${t('navAmbient')}</div>
+          <div class="mf-toggle-grid">
+            ${renderToggle('crittersMobs', t('crittersMobs'), t('crittersMobsDesc'))}
+            ${renderToggle('duckMobs', t('duckMobs'), t('duckMobsDesc'))}
+            ${renderToggle('shineAmbience', t('shineAmbience'), t('shineAmbienceDesc'))}
+            ${renderToggle('waterSplash', t('waterSplash'), t('waterSplashDesc'))}
+            ${renderToggle(
+              'critterSkins',
+              'critter variants (cats/wolves)',
+              'lobos con textura random persistente por entidad + gatos con los modelos y texturas custom del pack'
+            )}
+            ${renderToggle('leafWind', t('leafWind'), t('leafWindDesc'))}
+            ${experimentalTierOk ? renderToggle(
+              'experimentalGrassFlowers',
+              t('experimentalGrassFlowersTitle'),
+              t('experimentalGrassFlowersDesc')
+            ) : ''}
+          </div>
+        </div>
+        <div class="mf-card">
+          <div class="mf-card-title">Koto Sky</div>
+          <div class="mf-muted" style="margin-bottom:8px;font-size:11px;">cielo nocturno real: el cubemap &quot;nighttime sky&quot; de koto (v&iacute;a l&aacute;ctea + nubes) sustituye la noche del juego al anochecer, con fundido suave; con lluvia se apaga solo. cr&eacute;dito al autor del pack</div>
+          <div class="mf-toggle-grid">
+            ${renderToggle('kotoSky', 'koto sky', 'vía láctea real de noche (pack de koto)')}
+          </div>
+          <div class="mf-shader-strength" style="margin-top:10px;">
+            <span style="min-width:90px;font-size:12px;">intensidad</span>
+            <input id="mf-ks-strength" type="range" min="0" max="1" step="0.05" value="${Number(settings.kotoSkyStrength ?? 1)}">
+            <span id="mf-ks-strength-value">${Math.round(Number(settings.kotoSkyStrength ?? 1) * 100)}%</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── página "Random": los módulos graciosos, desbloqueados y con casa propia ──
+  function renderRandomPage() {
+    return `
+      <div class="mf-page-stack">
+        <div class="mf-card">
+          <div class="mf-card-title">🎲 ${t('navRandom')}</div>
+          <div class="mf-toggle-grid">
+            ${renderToggle('patPat', t('patPat'), t('patPatDesc'))}
+            ${renderToggle('allayPets', t('allayPets'), t('allayPetsDesc'))}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderHudPage() {
     return `
       <div class="mf-page-stack">
@@ -8509,19 +8589,9 @@
               t('rebrandDesc')
             )}
             ${renderToggle(
-              'critterSkins',
-              'critter variants (cats/wolves)',
-              'lobos con textura random persistente por entidad + gatos con los modelos y texturas custom del pack'
-            )}
-            ${renderToggle(
               'classicTitle',
               t('classicTitle'),
               t('classicTitleDesc')
-            )}
-            ${renderToggle(
-              'menuHub',
-              t('menuHub'),
-              t('menuHubDesc')
             )}
             ${renderToggle(
               'titanTiny',
@@ -8549,16 +8619,6 @@
               t('distanceNameTagsDesc')
             )}
             ${renderToggle(
-              'crittersMobs',
-              t('crittersMobs'),
-              t('crittersMobsDesc')
-            )}
-            ${renderToggle(
-              'allayPets',
-              t('allayPets'),
-              t('allayPetsDesc')
-            )}
-            ${renderToggle(
               'itemPhysics',
               t('itemPhysics'),
               t('itemPhysicsDesc')
@@ -8578,26 +8638,6 @@
               t('fpsTurbo'),
               t('fpsTurboDesc')
             )}
-            ${renderToggle(
-              'leafWind',
-              t('leafWind'),
-              t('leafWindDesc')
-            )}
-            ${renderToggle(
-              'waterSplash',
-              t('waterSplash'),
-              t('waterSplashDesc')
-            )}
-            ${renderToggle(
-              'shineAmbience',
-              t('shineAmbience'),
-              t('shineAmbienceDesc')
-            )}
-            ${experimentalTierOk ? renderToggle(
-              'experimentalGrassFlowers',
-              t('experimentalGrassFlowersTitle'),
-              t('experimentalGrassFlowersDesc')
-            ) : ''}
             ${renderToggle(
               'vanillaAnimations',
               t('vanillaAnimations'),
@@ -8638,21 +8678,6 @@
                 <a href="https://modrinth.com/resourcepack/fresh-animations" target="_blank" rel="noreferrer" style="font-size:11px;color:var(--mf-accent,#ef3b3b);text-decoration:none">${t('freshGetPack')}</a>
               </div>
             </div>
-            ${renderToggle(
-              'elytraFlight',
-              t('elytraFlight'),
-              t('elytraFlightDesc')
-            )}
-            ${renderToggle(
-              'freelook',
-              'Freelook',
-              'Look around independently while keeping your player facing direction unchanged.'
-            )}
-            ${renderToggle(
-              'freecam',
-              t('freecam'),
-              t('freecamDesc')
-            )}
             ${renderToggle(
               'blockHighlight',
               'Block Highlight',
@@ -8994,21 +9019,6 @@
               </label>
             </div>
             ${renderToggle(
-              'duckMobs',
-              t('duckMobs'),
-              t('duckMobsDesc')
-            )}
-            ${renderToggle(
-              'patPat',
-              t('patPat'),
-              t('patPatDesc')
-            )}
-            ${renderToggle(
-              'idlePlayerBot',
-              t('idlePlayerBot'),
-              t('idlePlayerBotDesc')
-            )}
-            ${renderToggle(
               'rhythmParkour',
               t('rhythmParkour'),
               t('rhythmParkourDescShort')
@@ -9184,19 +9194,6 @@
             <span style="min-width:90px;font-size:12px;">estancada</span>
             <input id="mf-ws-stil" type="range" min="0" max="1" step="0.05" value="${Number(settings.waterStyleStill ?? 0.0)}">
             <span id="mf-ws-stil-value">${Math.round(Number(settings.waterStyleStill ?? 0.0) * 100)}%</span>
-          </div>
-        </div>
-
-        <div class="mf-card">
-          <div class="mf-card-title">Koto Sky</div>
-          <div class="mf-muted" style="margin-bottom:8px;font-size:11px;">cielo nocturno real: el cubemap &quot;nighttime sky&quot; de koto (v&iacute;a l&aacute;ctea + nubes) sustituye la noche del juego al anochecer, con fundido suave; con lluvia se apaga solo. cr&eacute;dito al autor del pack</div>
-          <div class="mf-toggle-grid">
-            ${renderToggle('kotoSky', 'koto sky', 'vía láctea real de noche (pack de koto)')}
-          </div>
-          <div class="mf-shader-strength" style="margin-top:10px;">
-            <span style="min-width:90px;font-size:12px;">intensidad</span>
-            <input id="mf-ks-strength" type="range" min="0" max="1" step="0.05" value="${Number(settings.kotoSkyStrength ?? 1)}">
-            <span id="mf-ks-strength-value">${Math.round(Number(settings.kotoSkyStrength ?? 1) * 100)}%</span>
           </div>
         </div>
 
@@ -9805,6 +9802,15 @@
             ${renderToggle('autoSprint', t('autoSprint'), t('autoSprintDesc'))}
             ${renderToggle('safeSneak', t('safeSneak'), t('safeSneakDesc'))}
             ${renderToggle('antiAfk', t('antiAfk'), t('antiAfkDesc'))}
+            ${renderToggle('elytraFlight', t('elytraFlight'), t('elytraFlightDesc'))}
+            ${renderToggle('freecam', t('freecam'), t('freecamDesc'))}
+            ${renderToggle(
+              'freelook',
+              'Freelook',
+              'Look around independently while keeping your player facing direction unchanged.'
+            )}
+            ${renderToggle('autoRespawn', t('autoRespawn'), t('autoRespawnDesc'))}
+            ${renderToggle('autoReconnect', t('autoReconnect'), t('autoReconnectDesc'))}
           </div>
           <div class="mf-tt-hint">${t('safeSneakHint')}</div>
           <div class="mf-tt-hint">${t('antiAfkRightClickHint')}</div>
@@ -9819,10 +9825,7 @@
         <div class="mf-card">
           <div class="mf-card-title">${t('sectionWorldUtilities')}</div>
           <div class="mf-toggle-grid">
-            ${renderToggle('autoRespawn', t('autoRespawn'), t('autoRespawnDesc'))}
-            ${renderToggle('autoReconnect', t('autoReconnect'), t('autoReconnectDesc'))}
             ${renderToggle('idlePlayerBot', t('idlePlayerBot'), t('idlePlayerBotDesc'))}
-            ${renderToggle('rhythmParkour', t('rhythmParkour'), t('rhythmParkourDescShort'))}
           </div>
         </div>
         <div class="mf-card">
@@ -10310,7 +10313,29 @@
     `;
   }
 
-  function renderYouTubeMusicPage() { return `<div class="mf-page-stack"><div class="mf-card"><div class="mf-card-title">${t('youtubeMusic')}</div><div class="mf-muted" style="margin:6px 0 12px;">${t('youtubeMusicDesc')}</div><div style="display:flex;gap:8px"><input id="mf-yt-module-url" class="mf-input" style="flex:1" placeholder="${t('youtubeUrlPlaceholder')}"><button id="mf-yt-module-load" class="mf-btn mf-btn-primary" type="button">${t('play')}</button></div><div id="mf-yt-module-status" class="mf-muted" style="min-height:18px;margin-top:8px"></div></div></div>`; }
+  function renderYouTubeMusicPage() {
+    return `
+      <div class="mf-page-stack">
+        <div class="mf-card">
+          <div class="mf-card-title">${t('youtubeMusic')}</div>
+          <div class="mf-muted" style="margin:6px 0 12px;">${t('youtubeMusicDesc')}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="mf-yt-module-url" class="mf-input" style="flex:1;min-width:220px" placeholder="${t('youtubeUrlPlaceholder')}">
+            <button id="mf-yt-module-load" class="mf-btn mf-btn-primary" type="button">▶ ${t('play')}</button>
+            <button id="mf-yt-module-stop" class="mf-btn" type="button">■ ${t('ytStop')}</button>
+          </div>
+          <div id="mf-yt-module-status" class="mf-muted" style="min-height:18px;margin-top:8px"></div>
+        </div>
+        <div class="mf-card">
+          <div class="mf-card-title">♪ ${t('ytRecent')}</div>
+          <div id="mf-yt-history">${renderYtHistory()}</div>
+          <div id="mf-yt-history-actions" style="margin-top:10px;display:flex;justify-content:flex-end">
+            <button id="mf-yt-history-clear" class="mf-btn" type="button">${t('ytClear')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   const PAGE_RENDERERS = {
     dashboard: renderDashboardPage,
     hud: renderHudPage,
@@ -10324,6 +10349,8 @@
     waypoints: renderWaypointsPage,
     movement: renderMovementPage,
     world: renderWorldPage,
+    ambient: renderAmbientPage,
+    random: renderRandomPage,
     settings: renderSettingsPage,
     about: renderAboutPage
   };
@@ -12760,6 +12787,50 @@
     const box = document.getElementById('mf-music-mini');
     if (box) box.style.display = 'none';
   }
+
+  // historial de lo reproducido en YouTube Music (localStorage, máx 12, sin
+  // duplicados y el más reciente primero) — clic para volver a ponerlo
+  const YT_HISTORY_KEY = 'minifeather_yt_history';
+  const YT_HISTORY_MAX = 12;
+
+  function readYtHistory() {
+    try {
+      const list = JSON.parse(localStorage.getItem(YT_HISTORY_KEY) || '[]');
+      return Array.isArray(list) ? list.filter(item => typeof item === 'string' && item) : [];
+    } catch (_) { return []; }
+  }
+
+  function saveYtHistory(list) {
+    try { localStorage.setItem(YT_HISTORY_KEY, JSON.stringify(list.slice(0, YT_HISTORY_MAX))); } catch (_) {}
+  }
+
+  function pushYtHistory(url) {
+    saveYtHistory([url, ...readYtHistory().filter(item => item !== url)]);
+  }
+
+  function removeYtHistory(url) {
+    saveYtHistory(readYtHistory().filter(item => item !== url));
+  }
+
+  function clearYtHistory() {
+    try { localStorage.removeItem(YT_HISTORY_KEY); } catch (_) {}
+  }
+
+  function renderYtHistory() {
+    const items = readYtHistory();
+    if (!items.length) return `<div class="mf-muted">${t('ytHistoryEmpty')}</div>`;
+    return items.map(url => {
+      const info = parseYouTubeMusicUrl(url);
+      const label = info.id ? `▶ ${info.id}` : info.list ? `☰ ${info.list}` : url;
+      return `
+        <div class="mf-yt-recent">
+          <button type="button" class="mf-yt-play" data-yt-url="${escapeHtml(url)}" title="${escapeHtml(url)}">
+            <span aria-hidden="true">♪</span><span class="mf-yt-label">${escapeHtml(label)}</span>
+          </button>
+          <button type="button" class="mf-yt-remove" data-yt-remove="${escapeHtml(url)}" title="${t('removeFavorite')}">✕</button>
+        </div>`;
+    }).join('');
+  }
   function playMusicMini(url) {
     const { id, list } = parseYouTubeMusicUrl(url);
     if (!id && !list) return { ok: false, msg: t('musicInvalidUrl') };
@@ -12993,6 +13064,14 @@
       const input = panel.querySelector('#mf-yt-module-url');
       const stat = panel.querySelector('#mf-yt-module-status');
       const btn = panel.querySelector('#mf-yt-module-load');
+      const stopBtn = panel.querySelector('#mf-yt-module-stop');
+      const historyBox = panel.querySelector('#mf-yt-history');
+      const clearBtn = panel.querySelector('#mf-yt-history-clear');
+
+      const refreshHistory = () => {
+        if (historyBox) historyBox.innerHTML = renderYtHistory();
+        if (clearBtn) clearBtn.style.display = readYtHistory().length ? '' : 'none';
+      };
 
       const load = () => {
         const x = String(input?.value || '').trim();
@@ -13000,12 +13079,36 @@
         if (stat) stat.textContent = result.msg;
         if (result.ok) {
           try { localStorage.setItem('minifeather_yt_module_url', x); } catch (_) {}
+          pushYtHistory(x);
+          refreshHistory();
         }
       };
 
       btn?.addEventListener('click', load);
       input?.addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+      stopBtn?.addEventListener('click', () => {
+        stopMusicMini();
+        if (stat) stat.textContent = t('ytStopped');
+      });
+      historyBox?.addEventListener('click', e => {
+        const playBtn = e.target.closest('[data-yt-url]');
+        if (playBtn) {
+          if (input) input.value = playBtn.dataset.ytUrl;
+          load();
+          return;
+        }
+        const removeBtn = e.target.closest('[data-yt-remove]');
+        if (removeBtn) {
+          removeYtHistory(removeBtn.dataset.ytRemove);
+          refreshHistory();
+        }
+      });
+      clearBtn?.addEventListener('click', () => {
+        clearYtHistory();
+        refreshHistory();
+      });
       try { if (input) input.value = localStorage.getItem('minifeather_yt_module_url') || ''; } catch (_) {}
+      refreshHistory();
     }
     const presetSelect = panel.querySelector('#mf-shader-preset');
     presetSelect?.addEventListener('change', () => {
@@ -14446,7 +14549,9 @@
       let frames = 0;
       let last = performance.now();
       let rafLive = false;
-      const panelVisible = () => panel.isConnected && panel.getClientRects().length > 0;
+      // ojo: `panel` (la variable del scope) se anula al destruir el panel —
+      // la telemetría solo referencia a teleEl, que muere solo con el DOM
+      const teleVisible = () => teleEl.isConnected && teleEl.getClientRects().length > 0;
       const paint = () => {
         const heap = (performance && performance.memory)
           ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : '—';
@@ -14461,7 +14566,7 @@
           `<span>UP <b>${clock}</b></span>`;
       };
       const loop = now => {
-        if (!panelVisible()) { rafLive = false; return; }
+        if (!teleVisible()) { rafLive = false; return; }
         frames++;
         if (now - last >= 500) {
           fps = Math.round(frames * 1000 / (now - last));
@@ -14472,8 +14577,8 @@
         requestAnimationFrame(loop);
       };
       const timer = setInterval(() => {
-        if (!panel.isConnected) { clearInterval(timer); return; }
-        if (panelVisible() && !rafLive) {
+        if (!teleEl.isConnected) { clearInterval(timer); return; }
+        if (teleVisible() && !rafLive) {
           rafLive = true;
           frames = 0;
           last = performance.now();
@@ -14488,7 +14593,7 @@
     // ── NOVA: Ctrl+K abre la paleta de búsqueda desde cualquier lado ──
     document.addEventListener('keydown', event => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
-      if (!panel.isConnected || !panel.getClientRects().length) return;
+      if (!panel || !panel.isConnected || !panel.getClientRects().length) return;
       event.preventDefault();
       const input = panel.querySelector('#mf-gui-search');
       if (input) { input.focus(); input.select(); }

@@ -1358,6 +1358,33 @@ const SKINS = [
       return true;
     }
 
+    // CSP rescue (ver MirrorRunner.js): la página bloqueó los inline scripts
+    // del mirror; se re-ejecutan los archivos del paquete en world MAIN con
+    // executeScript, exento de la csp del documento. whitelist: solo paths
+    // listados en mirror.json/mainStart, nada de rutas arbitrarias.
+    if (message?.type === 'MF_CSP_RESCUE') {
+      (async () => {
+        try {
+          const tabId = sender?.tab?.id;
+          if (typeof tabId !== 'number' || !Array.isArray(message.paths) || !message.paths.length) {
+            sendResponse({ injected: 0 });
+            return;
+          }
+          const mirrorMeta = await fetch(chrome.runtime.getURL('mirror.json'))
+            .then(r => (r.ok ? r.json() : null)).catch(() => null);
+          const allowed = new Set(Array.isArray(mirrorMeta?.mainStart) ? mirrorMeta.mainStart : []);
+          const files = message.paths.filter(p =>
+            typeof p === 'string' && allowed.has(p) && !p.includes('..'));
+          if (!files.length) { sendResponse({ injected: 0 }); return; }
+          await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files });
+          sendResponse({ injected: files.length });
+        } catch (error) {
+          sendResponse({ injected: 0, error: String(error?.message || error) });
+        }
+      })();
+      return true;
+    }
+
     if (!message?.type?.startsWith?.('mfUpdater:')) return;
 
     (async () => {
