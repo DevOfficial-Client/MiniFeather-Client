@@ -752,6 +752,9 @@
     freecamSpeed: 7.0,
     freecamSensitivity: 1.0,
     freecamFastMultiplier: 3.0,
+    hitboxIndicator: false,
+    hitboxIndicatorColor: '#ffffff',
+    hitboxIndicatorReachColor: '#ff0000',
     blockHighlight: true,
     blockHighlightColor: '#ffffff',
     blockHighlightRainbow: false,
@@ -4181,6 +4184,7 @@
       { page: 'render', key: 'rebrand', title: t('rebrand'), desc: t('rebrandDesc'), tags: [] },
       { page: 'render', key: 'classicTitle', title: t('classicTitle'), desc: t('classicTitleDesc'), tags: [] },
       { page: 'render', key: 'blockHighlight', title: 'Block Highlight', desc: 'Customize the outline shown around the block you are looking at.', tags: [] },
+      { page: 'render', key: 'hitboxIndicator', title: 'Hitbox Indicator', desc: 'Show colored hitboxes around entities and highlight the entity in attack reach.', tags: ['pvp', 'new'] },
       { page: 'render', key: 'titanTiny', title: t('titanTiny'), desc: t('titanTinyDesc'), tags: [] },
       { page: 'render', key: 'betterPlayerLayers', title: t('betterPlayerLayers'), desc: t('betterPlayerLayersDesc'), tags: [] },
       { page: 'render', key: 'firstPerson', title: t('firstPerson'), desc: t('firstPersonDesc'), tags: ['new'] },
@@ -4901,6 +4905,19 @@
   function sendHealthNameTagsConfig(enabled = settings.healthNameTags) {
     document.dispatchEvent(new CustomEvent('minifeather:healthnametags-config', {
       detail: JSON.stringify({ enabled: !!enabled })
+    }));
+  }
+
+  function sendHitboxIndicatorConfig(enabled = settings.hitboxIndicator) {
+    document.dispatchEvent(new CustomEvent('minifeather:hitbox-indicator-config', { detail: JSON.stringify({ enabled: !!enabled, color: settings.hitboxIndicatorColor || '#ffffff', reachColor: settings.hitboxIndicatorReachColor || '#ff0000' }) }));
+  }
+
+  function initHitboxIndicatorModule() {
+    registerModule('hitboxIndicator', () => createLifecycle({
+      enable() { sendHitboxIndicatorConfig(true); },
+      disable() { sendHitboxIndicatorConfig(false); },
+      refresh() { sendHitboxIndicatorConfig(MODULES.get('hitboxIndicator')?.enabled === true); },
+      destroy() { sendHitboxIndicatorConfig(false); }
     }));
   }
 
@@ -8073,7 +8090,7 @@
   }
 
   const FEATURE_ADVANCED_SETTINGS = new Set([
-    'fullBright','titanTiny','patPat','antiAfk','idlePlayerBot','zoom','armorHud','cameraOverhaul','elytraFlight','dynamicCrosshair','freelook','freecam','blockHighlight','experimentalBetterAnimationCape'
+    'fullBright','titanTiny','patPat','antiAfk','idlePlayerBot','zoom','armorHud','cameraOverhaul','elytraFlight','dynamicCrosshair','freelook','freecam','blockHighlight','hitboxIndicator','experimentalBetterAnimationCape'
   ]);
 
   function closeFeatureSettings() {
@@ -8370,7 +8387,7 @@
         experimentalBetterAnimationCape: openBetterCapeSettings,
         titanTiny: openTitanTinySettings, patPat: openPatPatSettings, antiAfk: openAntiAfkSettings, idlePlayerBot: openIdlePlayerBotSettings, zoom: openZoomSettings,
         cameraOverhaul: openCameraOverhaulSettings, elytraFlight: openElytraFlightSettings, dynamicCrosshair: openDynamicCrosshairSettings,
-        freelook: openFreelookSettings, freecam: openFreecamSettings, blockHighlight: openBlockHighlightSettings, armorHud: openArmorHudSettings
+        freelook: openFreelookSettings, freecam: openFreecamSettings, blockHighlight: openBlockHighlightSettings, hitboxIndicator: openHitboxIndicatorSettings, armorHud: openArmorHudSettings
       };
       if (key === 'freecam' && !requestFreecamAccess()) { showFreecamDenied(); return; }
       advanced[key]?.();
@@ -8608,6 +8625,7 @@
               t('experimentalBetterAnimationCapeTitle'),
               t('experimentalBetterAnimationCapeDesc')
             ) : ''}
+            ${renderToggle('hitboxIndicator', 'Hitbox Indicator', 'Show colored entity hitboxes and highlight your attack target.', { tags: ['pvp', 'new'] })}
             ${renderToggle(
               'healthNameTags',
               t('healthNameTags'),
@@ -12012,6 +12030,32 @@
     updateModeButtons();
   }
 
+  function openHitboxIndicatorSettings() {
+    if (!panel) return;
+    panel.querySelector('.mf-hitbox-settings-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'mf-tt-backdrop mf-hitbox-settings-backdrop';
+    const normal = settings.hitboxIndicatorColor || '#ffffff';
+    const reach = settings.hitboxIndicatorReachColor || '#ff0000';
+    backdrop.innerHTML = `<div class="mf-tt-dialog" role="dialog" aria-modal="true"><div class="mf-tt-head"><div class="mf-tt-title">Hitbox Indicator Settings</div><button type="button" class="mf-close" data-hb-close>×</button></div><div class="mf-tt-row"><span>Hitbox Color</span><input type="color" data-hb-normal value="${normal}" style="width:52px;height:38px"></div><div class="mf-tt-row"><span>Attack Reach Color</span><input type="color" data-hb-reach value="${reach}" style="width:52px;height:38px"></div><div class="mf-tt-hint">The reach color is used for the entity currently under your crosshair within 3 blocks.</div><button type="button" class="mf-btn primary mf-tt-save" data-hb-save>Save</button></div>`;
+    panel.appendChild(backdrop);
+    const normalInput = backdrop.querySelector('[data-hb-normal]');
+    const reachInput = backdrop.querySelector('[data-hb-reach]');
+    const apply = () => {
+      settings.hitboxIndicatorColor = normalInput.value;
+      settings.hitboxIndicatorReachColor = reachInput.value;
+      guiSettings.hitboxIndicatorColor = settings.hitboxIndicatorColor;
+      guiSettings.hitboxIndicatorReachColor = settings.hitboxIndicatorReachColor;
+      saveSettings(true);
+      sendHitboxIndicatorConfig(MODULES.get('hitboxIndicator')?.enabled === true);
+    };
+    normalInput.addEventListener('input', apply);
+    reachInput.addEventListener('input', apply);
+    backdrop.querySelector('[data-hb-save]')?.addEventListener('click', () => backdrop.remove());
+    backdrop.querySelector('[data-hb-close]')?.addEventListener('click', () => backdrop.remove());
+    backdrop.addEventListener('mousedown', e => { if (e.target === backdrop) backdrop.remove(); });
+  }
+
   function openBlockHighlightSettings() {
     if (!panel) return;
 
@@ -14933,6 +14977,7 @@
     );
     setModuleEnabled('titanTiny', settings.titanTiny);
     setModuleEnabled('healthNameTags', settings.healthNameTags);
+    setModuleEnabled('hitboxIndicator', settings.hitboxIndicator);
     setModuleEnabled('distanceNameTags', settings.distanceNameTags);
     setModuleEnabled('damageParticles', settings.damageParticles);
     setModuleEnabled('waterSplash', settings.waterSplash && settings.shineAmbience);
@@ -15630,6 +15675,7 @@
     initWaypointsModule();
     initTitanTinyModule();
     initHealthNameTagsModule();
+    initHitboxIndicatorModule();
     initDistanceNameTagsModule();
     initDamageParticlesModule();
     initWaterSplashModule();
