@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MiniFeatherClient",
   "version": "4.19.0",
-  "description": "MiniFeather Client for MiniBlox — movement API resolver for resilient Auto Sprint, Safe Sneak and Anti-AFK, plus Titan & Tiny camera/nametag fixes, FullBright and Realistic V4 Custom.",
+  "description": "MiniFeather Client for MiniBlox \u2014 movement API resolver for resilient Auto Sprint, Safe Sneak and Anti-AFK, plus Titan & Tiny camera/nametag fixes, FullBright and Realistic V4 Custom.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -90,6 +90,18 @@
       ],
       "js": [
         "src/Core/MirrorRunner.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://miniblox.io/*",
+        "https://miniblox.online/*"
+      ],
+      "js": [
+        "src/Render/HitboxIndicator.js"
       ],
       "run_at": "document_start",
       "world": "MAIN",
